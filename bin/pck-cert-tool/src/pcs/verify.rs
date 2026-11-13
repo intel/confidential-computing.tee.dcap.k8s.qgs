@@ -3,15 +3,19 @@
 
 //! Validation and signature verification of Intel PCS responses.
 
+use crate::pcs::SignedPcsResponse;
+use crate::pcs::api::SignedEnclaveIdentity;
 use anyhow::{Context, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 use tracing::{debug, info, instrument};
+use x509_parser::parse_x509_crl;
 use x509_parser::pem::Pem;
 use x509_parser::prelude::{parse_x509_certificate, parse_x509_pem};
 use x509_parser::x509::SubjectPublicKeyInfo;
 
 /// FMSPC (Family-Model-Stepping-Platform-CustomSKU) length: 6 bytes as hex.
-pub const FMSPC_HEX_LEN: usize = 12;
+const FMSPC_HEX_LEN: usize = 12;
 
 /// Returns true if `value` consists of exactly `N` ASCII hex digits.
 pub fn is_fixed_len_hex<const N: usize>(value: &str) -> bool {
@@ -80,7 +84,7 @@ fn verify_certificate(cert_pem: &str, issuer_spki: &SubjectPublicKeyInfo<'_>) ->
 /// Decodes a URL-encoded PEM issuer chain as returned in Intel PCS response headers and
 /// validates its structure: exactly two certificates, one self-signed Root CA and one
 /// certificate signed by it. Returns `(root_der, issuer_der)`.
-fn decode_and_validate_issuer_chain(chain: &str) -> Result<(Vec<u8>, Vec<u8>)> {
+pub(super) fn decode_and_validate_issuer_chain(chain: &str) -> Result<(Vec<u8>, Vec<u8>)> {
     let decoded_chain = urlencoding::decode(chain).context("Failed to decode certificate chain")?;
 
     let mut chain_der: Vec<Vec<u8>> = Pem::iter_from_buffer(decoded_chain.as_bytes())
@@ -370,11 +374,64 @@ fn verify_pcm_signature(pcm_json: &str, signer_public_key: &[u8]) -> Result<()> 
 /// Verifies a Platform Composition Manifest returned by Intel PCS: the `PCM-Issuer-Chain` must be a
 /// valid Root CA -> PCM Signing chain rooted at the same Root CA as the PCK certificate issuer
 /// chain, and the PCM signature must verify against the PCM Signing certificate.
-pub fn verify_pcm(pcm_json: &str, pcm_issuer_chain: &str, pck_issuer_chain: &str) -> Result<()> {
+pub(crate) fn verify_pcm(
+    pcm_json: &str,
+    pcm_issuer_chain: &str,
+    pck_issuer_chain: &str,
+) -> Result<()> {
     let signer_public_key =
         collateral_signer_public_key("PCM", pcm_issuer_chain, pck_issuer_chain)?;
 
     verify_pcm_signature(pcm_json, &signer_public_key)
+}
+
+fn verify_enclave_identity(
+    identity_json: &str,
+    identity_issuer_chain: &str,
+    pck_issuer_chain: &str,
+) -> Result<()> {
+    let signed: SignedEnclaveIdentity<'_> =
+        serde_json::from_str(identity_json).context("Failed to parse signed enclave identity")?;
+    let signature = decode_hex::<ECDSA_P256_SIGNATURE_LEN>(signed.signature)
+        .context("Invalid enclave identity signature encoding")?;
+
+    let (identity_root_der, signer_der) = decode_and_validate_issuer_chain(identity_issuer_chain)
+        .context("Invalid enclave identity issuer chain")?;
+    let (pck_root_der, _) = decode_and_validate_issuer_chain(pck_issuer_chain)
+        .context("Invalid PCK certificate issuer chain")?;
+    if identity_root_der != pck_root_der {
+        bail!("Enclave identity issuer chain Root CA does not match PCK issuer chain Root CA");
+    }
+
+    let (_, signer_cert) = parse_x509_certificate(&signer_der)
+        .map_err(|e| anyhow!("Failed to parse enclave identity signing certificate: {e}"))?;
+    ring::signature::UnparsedPublicKey::new(
+        &ring::signature::ECDSA_P256_SHA256_FIXED,
+        &signer_cert.public_key().subject_public_key.data,
+    )
+    .verify(signed.enclave_identity.get().as_bytes(), &signature)
+    .map_err(|_| anyhow!("Enclave identity signature verification failed"))
+}
+
+pub(super) fn verified_identity_value(
+    response: &SignedPcsResponse,
+    pck_issuer_chain: &str,
+) -> Result<Value> {
+    verify_enclave_identity(&response.body, &response.issuer_chain, pck_issuer_chain)?;
+    let value = serde_json::from_str::<Value>(&response.body)?;
+    let serialized = serde_json::to_string(&value)?;
+    verify_enclave_identity(&serialized, &response.issuer_chain, pck_issuer_chain)
+        .context("serialized enclave identity no longer matches its PCS signature")?;
+    Ok(value)
+}
+
+pub(super) fn verify_crl(crl_der: &[u8], signer_der: &[u8], description: &str) -> Result<()> {
+    let (_, signer) = parse_x509_certificate(signer_der)
+        .map_err(|error| anyhow!("failed to parse {description} signer certificate: {error}"))?;
+    let (_, crl) = parse_x509_crl(crl_der)
+        .map_err(|error| anyhow!("failed to parse {description}: {error}"))?;
+    crl.verify_signature(&signer.tbs_certificate.subject_pki)
+        .with_context(|| format!("{description} signature verification failed"))
 }
 
 #[cfg(test)]
