@@ -285,29 +285,24 @@ pub async fn fetch_collateral(fmspcs: Vec<String>, output_file: PathBuf) -> Resu
     };
 
     info!("Fetching Intel PCS processor and platform CRLs");
-    let processor_crl = fetch_pck_crl(&http_client, &base_url, "processor").await?;
+
     let platform_crl = fetch_pck_crl(&http_client, &base_url, "platform").await?;
 
-    let (root_der, processor_ca_der) =
-        decode_and_validate_issuer_chain(&processor_crl.issuer_chain)
-            .context("invalid processor PCK CRL issuer chain")?;
     let (platform_root_der, platform_ca_der) =
         decode_and_validate_issuer_chain(&platform_crl.issuer_chain)
             .context("invalid platform PCK CRL issuer chain")?;
-    if root_der != platform_root_der {
-        bail!("processor and platform PCK CRL issuer chains have different roots");
-    }
-    verify_crl(&processor_crl.body, &processor_ca_der, "processor PCK CRL")?;
+
     verify_crl(&platform_crl.body, &platform_ca_der, "platform PCK CRL")?;
 
-    let root_crl_cdp = root_crl_url(&root_der)?;
+    let root_crl_cdp = root_crl_url(&platform_root_der)?;
     let root_crl_url = Url::parse(&root_crl_cdp)?;
     let root_crl = send_pcs_request(&http_client, http_client.get(root_crl_url))
         .await?
         .bytes()
         .await?
         .to_vec();
-    verify_crl(&root_crl, &root_der, "root CA CRL")?;
+
+    verify_crl(&root_crl, &platform_root_der, "root CA CRL")?;
 
     let mut tcbinfos = Vec::new();
     let mut tcb_issuer_chain = None;
@@ -329,7 +324,7 @@ pub async fn fetch_collateral(fmspcs: Vec<String>, output_file: PathBuf) -> Resu
                     .await?
             {
                 let tdx_tcb_value =
-                    verified_tcb_info_value(&tdx_tcb, &processor_crl.issuer_chain, &fmspc)?;
+                    verified_tcb_info_value(&tdx_tcb, &platform_crl.issuer_chain, &fmspc)?;
                 ensure_consistent_chain(&mut tcb_issuer_chain, &tdx_tcb.issuer_chain, "TCB Info")?;
                 tcbinfo.insert(format!("tdx_tcbinfo{key_suffix}"), tdx_tcb_value);
             }
@@ -344,7 +339,7 @@ pub async fn fetch_collateral(fmspcs: Vec<String>, output_file: PathBuf) -> Resu
         info!(update, "Fetching Intel TDQE identity");
         let url = update_url(&tdx_url, "qe/identity", update)?;
         let identity = fetch_signed_json(&http_client, &url, ENCLAVE_IDENTITY_ISSUER_CHAIN).await?;
-        let identity_value = verified_identity_value(&identity, &processor_crl.issuer_chain)?;
+        let identity_value = verified_identity_value(&identity, &platform_crl.issuer_chain)?;
         ensure_consistent_chain(
             &mut enclave_issuer_chain,
             &identity.issuer_chain,
@@ -355,15 +350,10 @@ pub async fn fetch_collateral(fmspcs: Vec<String>, output_file: PathBuf) -> Resu
     }
 
     let mut pck_chains = Map::new();
-    pck_chains.insert(
-        "PROCESSOR".into(),
-        Value::String(processor_crl.issuer_chain),
-    );
     pck_chains.insert("PLATFORM".into(), Value::String(platform_crl.issuer_chain));
 
     output["collaterals"]["tcbinfos"] = Value::Array(tcbinfos);
     output["collaterals"]["pckcacrl"] = json!({
-        "processorCrl": hex::encode(&processor_crl.body),
         "platformCrl": hex::encode(&platform_crl.body),
     });
     output["collaterals"]["certificates"][PCK_CERTIFICATE_ISSUER_CHAIN] = Value::Object(pck_chains);
