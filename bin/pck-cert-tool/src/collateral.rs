@@ -247,9 +247,7 @@ fn initial_output() -> Value {
             "pck_certs": [],
             "tcbinfos": [],
             "pckcacrl": {},
-            "qeidentity": "",
             "tdqeidentity": "",
-            "qveidentity": "",
             "certificates": {
                 PCK_CERTIFICATE_ISSUER_CHAIN: {},
                 TCB_INFO_ISSUER_CHAIN: "",
@@ -260,14 +258,15 @@ fn initial_output() -> Value {
     })
 }
 
-fn remove_empty_identity_placeholders(output: &mut Value) {
+fn remove_empty_identity_placeholder(output: &mut Value) {
     let Some(collaterals) = output["collaterals"].as_object_mut() else {
         return;
     };
-    for key in ["qeidentity", "tdqeidentity", "qveidentity"] {
-        if collaterals.get(key) == Some(&Value::String(String::new())) {
-            collaterals.remove(key);
-        }
+    if collaterals
+        .get("tdqeidentity")
+        .is_some_and(|value| value.as_str() == Some(""))
+    {
+        collaterals.remove("tdqeidentity");
     }
 }
 
@@ -363,7 +362,7 @@ pub async fn fetch_collateral(fmspcs: Vec<String>, output_file: PathBuf) -> Resu
         Value::String(enclave_issuer_chain.context("missing enclave identity issuer chain")?);
     output["collaterals"]["rootcacrl_cdp"] = Value::String(root_crl_cdp);
     output["collaterals"]["rootcacrl"] = Value::String(hex::encode(&root_crl));
-    remove_empty_identity_placeholders(&mut output);
+    remove_empty_identity_placeholder(&mut output);
 
     let encoded = serde_json::to_string(&output).context("failed to serialize collateral JSON")?;
     fs::write(&output_file, encoded)
@@ -392,9 +391,7 @@ mod tests {
         assert_eq!(collaterals["pck_certs"], json!([]));
         assert_eq!(collaterals["tcbinfos"], json!([]));
         assert_eq!(collaterals["pckcacrl"], json!({}));
-        assert_eq!(collaterals["qeidentity"], json!(""));
         assert_eq!(collaterals["tdqeidentity"], json!(""));
-        assert_eq!(collaterals["qveidentity"], json!(""));
         assert_eq!(
             collaterals["certificates"][PCK_CERTIFICATE_ISSUER_CHAIN],
             json!({})
@@ -435,16 +432,12 @@ mod tests {
     }
 
     #[test]
-    fn removes_only_unfetched_identity_placeholders() {
+    fn removes_only_unfetched_identity_placeholder() {
         let mut output = initial_output();
-        output["collaterals"]["qeidentity_early"] = json!({"enclaveIdentity": {}});
 
-        remove_empty_identity_placeholders(&mut output);
+        remove_empty_identity_placeholder(&mut output);
 
         let collaterals = output["collaterals"].as_object().unwrap();
-        assert!(!collaterals.contains_key("qeidentity"));
         assert!(!collaterals.contains_key("tdqeidentity"));
-        assert!(!collaterals.contains_key("qveidentity"));
-        assert!(collaterals.contains_key("qeidentity_early"));
     }
 }
