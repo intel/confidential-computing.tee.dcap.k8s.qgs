@@ -5,6 +5,9 @@ members = [
     "bin/operator",
 ]
 
+[workspace.package]
+version = "0.28.0"
+
 [workspace.dependencies]
 # Kubernetes — crypto backend: swap "ring" ↔ "aws-lc-rs" here to switch;
 # also update x509-parser in bin/pck-cert-tool/Cargo.toml ("verify" → "verify-aws")
