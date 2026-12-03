@@ -5,7 +5,7 @@
 # Based on registry.access.redhat.com/ubi10/ubi
 FROM registry.access.redhat.com/ubi10/ubi:latest@sha256:87ceab8634a53a36c75a8ba7282f09f11c46ab3e8906db6c6d2b3cd2a7dc4f4e AS builder
 
-ARG DCAP_TARBALL_SHA256="8819eeb865245a816c0ed335ad3a289ce1024f032af1ed29fe5ec216f3305266"
+ARG DCAP_TARBALL_SHA256="3c8a60209ecbdece44edda990cb64bbf5b5a07527af8c0db129d39b0523d5efc"
 
 RUN dnf install -y \
     gcc \
@@ -17,7 +17,7 @@ RUN dnf install -y \
     && dnf clean all
 
 # Download and install Intel SGX DCAP local RPM repository
-RUN curl -fsSL https://download.01.org/intel-sgx/sgx-dcap/1.27/linux/distro/rhel10.2-server/sgx_rpm_local_repo.tgz \
+RUN curl -fsSL https://download.01.org/intel-sgx/sgx-dcap/1.28/linux/distro/rhel10.2-server/sgx_rpm_local_repo.tgz \
         -o /tmp/sgx_rpm_local_repo.tgz \
     && echo "$DCAP_TARBALL_SHA256 /tmp/sgx_rpm_local_repo.tgz" | sha256sum -c - \
     && tar -xzf /tmp/sgx_rpm_local_repo.tgz -C /tmp \
