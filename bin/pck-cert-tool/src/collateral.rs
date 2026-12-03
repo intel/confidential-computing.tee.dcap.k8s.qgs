@@ -22,6 +22,17 @@ use x509_parser::prelude::{parse_x509_certificate, parse_x509_crl};
 
 /// E5 - multi-socket server platforms supporting DCAP attestation (examples include but may not be limited to: Intel® Xeon® D and Intel® Xeon® Scalable)
 const FMSPC_PLATFORM_TYPE: &str = "E5";
+const NON_TDX_FMSPCS: &[&str] = &[
+    "00606A000000",
+    "30606A000000",
+    "00606C040000",
+    "20606C040000",
+    "90806F000000",
+    "30806F040000",
+    "20806F040000",
+    "E0806F000000",
+    "F0806F000000",
+];
 const TCB_UPDATE_TYPES: &[&str] = &["standard", "early"];
 
 pub fn parse_fmspc(value: &str) -> std::result::Result<String, String> {
@@ -100,7 +111,7 @@ async fn fetch_optional_signed_json(
 fn parse_fmspcs_response(body: &str) -> Result<Vec<String>> {
     let entries: Vec<FmspcResponse> =
         serde_json::from_str(body).context("PCS returned an invalid FMSPC list")?;
-    let fmspcs = entries
+    let mut fmspcs = entries
         .into_iter()
         .map(|entry| {
             parse_fmspc(&entry.fmspc)
@@ -110,6 +121,7 @@ fn parse_fmspcs_response(body: &str) -> Result<Vec<String>> {
     if fmspcs.is_empty() {
         bail!("PCS returned an empty FMSPC list for platform=all");
     }
+    fmspcs.retain(|fmspc| !NON_TDX_FMSPCS.contains(&fmspc.as_str()));
     Ok(fmspcs)
 }
 
@@ -418,6 +430,19 @@ mod tests {
         assert_eq!(
             parse_fmspcs_response(body).unwrap(),
             vec!["00906ED50000", "00A06D080000"]
+        );
+        let body_with_non_tdx_fmspcs = r#"[
+            {"fmspc":"00906ED50000"},
+            {"fmspc":"00606a000000"},
+            {"fmspc":"F0806F000000"}
+        ]"#;
+        assert_eq!(
+            parse_fmspcs_response(body_with_non_tdx_fmspcs).unwrap(),
+            vec!["00906ED50000"]
+        );
+        assert_eq!(
+            parse_fmspcs_response(r#"[{"fmspc":"90806F000000"}]"#).unwrap(),
+            Vec::<String>::new()
         );
         assert!(parse_fmspcs_response("[]").is_err());
         assert!(parse_fmspcs_response(r#"[{"fmspc":"invalid"}]"#).is_err());
