@@ -47,7 +47,7 @@ const SGX_PLATFORM_MANIFEST_EFI_VAR: &str =
 const ZERO_ID: &str = "00000000000000000000000000000000";
 
 /// Platform info fields returned by the external platform-info binary:
-/// (cpu_svn, enc_ppid, pce_id, pce_svn, qe_id) — enc_ppid is present in binary output but not used
+/// (cpu_svn, pce_id, pce_svn, qe_id)
 type PlatformInfo = ([u8; 32], [u8; 4], [u8; 4], [u8; 32]);
 
 #[derive(Parser, Debug)]
@@ -75,7 +75,7 @@ enum Commands {
 
 #[derive(Parser, Debug)]
 struct GetPlatformsArgs {
-    /// Path to the binary that outputs platform info as JSON (cpu_svn, enc_ppid, pce_id, pce_svn, qe_id)
+    /// Path to the binary that outputs platform info as JSON (cpu_svn, pce_id, pce_svn, qe_id)
     #[arg(short, long)]
     platform_info_binary: PathBuf,
 
@@ -412,7 +412,6 @@ async fn create_secret(
         },
         "type": "Opaque",
         "stringData": {
-            "enc_ppid": "",
             "pce_id": pce_id_str,
             "cpu_svn": cpu_svn_str,
             "pce_svn": pce_svn_str,

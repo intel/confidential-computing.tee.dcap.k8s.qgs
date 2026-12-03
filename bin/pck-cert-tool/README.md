@@ -12,7 +12,7 @@ Get platform data and create Kubernetes secrets with platform manifest data.
 
 - Reads platform manifest from EFI variable `SgxRegistrationServerRequest-304e0796-d515-4698-ac6e-e76cb1a71c28`
   in `/sys/firmware/efi/efivars`, or in the directory given with `--efivars-dir`
-- Calls external platform info binary to get SGX platform information (CPU SVN, encrypted PPID, PCE ID, PCE SVN, QE ID)
+- Calls external platform info binary to get SGX platform information (CPU SVN, PCE ID, PCE SVN, QE ID)
 - Creates or updates Kubernetes secrets with platform data
 - If the EFI variable is absent (e.g. hidden by the BIOS after registration), still updates the
   secret but without `platform_manifest`; server-side apply keeps the stored manifest, and the
@@ -252,7 +252,6 @@ metadata:
     trustedservices.intel.com/node: <node_name>
 stringData:
   cpu_svn: "<CPU security version number from platform info binary>"
-  enc_ppid: ""
   pce_id: "<PCE ID from platform info binary>"
   pce_svn: "<PCE security version number from platform info binary>"
   qe_id: "<QE ID from platform info binary>"
@@ -320,7 +319,7 @@ The `fmspc` label contains the Family-Model-Stepping-Platform-Custom SKU value r
 
 ## Platform Info Binary
 
-The platform info binary must output a single-line JSON string to stdout with fields `cpu_svn`, `enc_ppid`, `pce_id`, `pce_svn`, and `qe_id` (all hex strings), and exit with code 0 on success. See [bin/get-platform-info/README.md](../get-platform-info/README.md) for the reference implementation and full output specification.
+The platform info binary must output a single-line JSON string to stdout with fields `cpu_svn`, `pce_id`, `pce_svn`, and `qe_id` (all hex strings), and exit with code 0 on success. See [bin/get-platform-info/README.md](../get-platform-info/README.md) for the reference implementation and full output specification.
 
 Calling this binary requires SGX enclave/device access (and typically root), since it loads and
 calls into the SGX ID and PCE enclaves.
