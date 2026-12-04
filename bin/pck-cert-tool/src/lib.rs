@@ -6,7 +6,7 @@
 
 pub mod cache;
 pub mod pck_secret;
-pub mod pcs_client;
+pub mod pcs;
 pub mod platform_data;
 pub mod registration;
 

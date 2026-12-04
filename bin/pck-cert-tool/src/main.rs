@@ -19,12 +19,10 @@ use pck_cert_tool::cache::parse_cache_blob;
 use pck_cert_tool::pck_secret::{
     create_pck_secret, patch_piid_index, pck_secret_is_valid, pck_secret_name,
 };
-use pck_cert_tool::pcs_client::{
-    PckCertsRequest, PcsApiError, PcsPause, PcsRateLimited, build_pcs_http_client,
+use pck_cert_tool::pcs::{
+    PckCertsRequest, PcsApiError, PcsPause, PcsRateLimited, build_pcs_http_client, is_fixed_len_hex,
 };
-use pck_cert_tool::platform_data::{
-    QE_ID_HEX_LEN, is_fixed_len_hex, prepare_registration, registration_fingerprint,
-};
+use pck_cert_tool::platform_data::{QE_ID_HEX_LEN, prepare_registration, registration_fingerprint};
 use pck_cert_tool::registration::{register_from_file, resolve_platform};
 use std::fs;
 use std::io::{Read, Write};
