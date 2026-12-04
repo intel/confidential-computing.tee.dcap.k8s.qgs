@@ -30,6 +30,9 @@ const TCB_INFO_ISSUER_CHAIN: &str = "TCB-Info-Issuer-Chain";
 /// Response header with the PCM issuer chain.
 const PCM_ISSUER_CHAIN: &str = "PCM-Issuer-Chain";
 
+/// Request header with the Intel PCS API key.
+const SUBSCRIPTION_KEY: &str = "Ocp-Apim-Subscription-Key";
+
 /// Request body for Intel PCS API PCK certificates config endpoint.
 #[derive(Serialize, Debug)]
 #[serde(rename_all = "camelCase")]
@@ -102,7 +105,7 @@ pub(super) async fn fetch_pck_certs(
 
     let mut request = http_client.post(url.as_str()).json(request_body);
     if let Some(key) = api_key {
-        request = request.header("Ocp-Apim-Subscription-Key", key);
+        request = request.header(SUBSCRIPTION_KEY, key);
     }
 
     let response = send_pcs_request(request).await?;
@@ -143,7 +146,7 @@ pub async fn fetch_pcm(
     let body = serde_json::json!({ "platformManifest": platform_manifest });
     let mut request = http_client.post(url.as_str()).json(&body);
     if let Some(key) = api_key {
-        request = request.header("Ocp-Apim-Subscription-Key", key);
+        request = request.header(SUBSCRIPTION_KEY, key);
     }
 
     let pcm = fetch_signed(request, PCM_ISSUER_CHAIN, "PCM").await?;
