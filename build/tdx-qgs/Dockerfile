@@ -46,10 +46,10 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
 # source code changes.
 RUN cargo install cargo-about --locked --features cli
 
-ARG DCAP_TARBALL_SHA256="977d652e6efa2fcb6ec7763db08ae5bbb6be8948c3aec55642832b5a940e9a74"
+ARG DCAP_TARBALL_SHA256="3c8fa0cc01d246e2fe25634ee6a57af52c50ae0d9f7c7ce0e292a6aa6c21173d"
 
 # Download and install Intel SGX local repository
-RUN curl -fsSL https://download.01.org/intel-sgx/sgx-dcap/1.27/linux/distro/Debian13/sgx_debian_local_repo.tgz -o sgx_debian_local_repo.tgz \
+RUN curl -fsSL https://download.01.org/intel-sgx/sgx-dcap/1.28/linux/distro/Debian13/sgx_debian_local_repo.tgz -o sgx_debian_local_repo.tgz \
     && echo "$DCAP_TARBALL_SHA256 sgx_debian_local_repo.tgz" | sha256sum -c - \
     && tar xzf sgx_debian_local_repo.tgz \
     && mkdir -p /etc/apt/keyrings \
