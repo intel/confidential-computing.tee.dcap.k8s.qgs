@@ -771,7 +771,9 @@ async fn register_platform(
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let _ = rustls::crypto::ring::default_provider().install_default();
+    rustls::crypto::aws_lc_rs::default_provider()
+        .install_default()
+        .map_err(|_| anyhow!("failed to install the rustls AWS-LC crypto provider"))?;
 
     // Initialize tracing subscriber with INFO level by default
     tracing_subscriber::fmt()
