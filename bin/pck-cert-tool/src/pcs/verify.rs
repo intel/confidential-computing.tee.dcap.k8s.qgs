@@ -132,6 +132,30 @@ fn decode_and_validate_issuer_chain(chain: &str) -> Result<(Vec<u8>, Vec<u8>)> {
     Ok((root_der, issuer_der))
 }
 
+/// Validates the issuer chain of signed PCS collateral (`collateral` names it in errors): it must be
+/// a valid Root CA -> signing CA chain rooted at the same Root CA as the PCK certificate issuer
+/// chain. Returns the public key of the signing certificate.
+fn collateral_signer_public_key(
+    collateral: &str,
+    issuer_chain: &str,
+    pck_issuer_chain: &str,
+) -> Result<Vec<u8>> {
+    let (root_der, signer_der) = decode_and_validate_issuer_chain(issuer_chain)
+        .with_context(|| format!("Invalid {collateral} issuer chain"))?;
+    let (pck_root_der, _) = decode_and_validate_issuer_chain(pck_issuer_chain)
+        .context("Invalid PCK certificate issuer chain")?;
+
+    if root_der != pck_root_der {
+        bail!(
+            "{collateral} issuer chain Root CA does not match the PCK certificate issuer Root CA"
+        );
+    }
+
+    let (_, signer_cert) = parse_x509_certificate(&signer_der)
+        .map_err(|e| anyhow!("Failed to parse {collateral} signing certificate: {e}"))?;
+    Ok(signer_cert.public_key().subject_public_key.data.to_vec())
+}
+
 /// Decodes a hex string of exactly `2 * N` characters into `N` bytes.
 fn decode_hex<const N: usize>(s: &str) -> Result<[u8; N]> {
     anyhow::ensure!(
@@ -310,23 +334,10 @@ pub(super) fn verify_tcb_info(
     pck_issuer_chain: &str,
     expected_fmspc: &str,
 ) -> Result<()> {
-    let (tcb_root_der, signer_der) = decode_and_validate_issuer_chain(tcb_issuer_chain)
-        .context("Invalid TCB Info issuer chain")?;
-    let (pck_root_der, _) = decode_and_validate_issuer_chain(pck_issuer_chain)
-        .context("Invalid PCK certificate issuer chain")?;
+    let signer_public_key =
+        collateral_signer_public_key("TCB Info", tcb_issuer_chain, pck_issuer_chain)?;
 
-    if tcb_root_der != pck_root_der {
-        bail!("TCB Info issuer chain Root CA does not match the PCK certificate issuer Root CA");
-    }
-
-    let (_, signer_cert) = parse_x509_certificate(&signer_der)
-        .map_err(|e| anyhow!("Failed to parse TCB Signing certificate: {e}"))?;
-
-    verify_tcb_info_signature(
-        tcb_info_json,
-        &signer_cert.public_key().subject_public_key.data,
-        expected_fmspc,
-    )
+    verify_tcb_info_signature(tcb_info_json, &signer_public_key, expected_fmspc)
 }
 
 /// Signed Platform Composition Manifest as returned by Intel PCS. `platform_composition` keeps the
@@ -360,19 +371,10 @@ fn verify_pcm_signature(pcm_json: &str, signer_public_key: &[u8]) -> Result<()> 
 /// valid Root CA -> PCM Signing chain rooted at the same Root CA as the PCK certificate issuer
 /// chain, and the PCM signature must verify against the PCM Signing certificate.
 pub fn verify_pcm(pcm_json: &str, pcm_issuer_chain: &str, pck_issuer_chain: &str) -> Result<()> {
-    let (pcm_root_der, signer_der) =
-        decode_and_validate_issuer_chain(pcm_issuer_chain).context("Invalid PCM issuer chain")?;
-    let (pck_root_der, _) = decode_and_validate_issuer_chain(pck_issuer_chain)
-        .context("Invalid PCK certificate issuer chain")?;
+    let signer_public_key =
+        collateral_signer_public_key("PCM", pcm_issuer_chain, pck_issuer_chain)?;
 
-    if pcm_root_der != pck_root_der {
-        bail!("PCM issuer chain Root CA does not match the PCK certificate issuer Root CA");
-    }
-
-    let (_, signer_cert) = parse_x509_certificate(&signer_der)
-        .map_err(|e| anyhow!("Failed to parse PCM Signing certificate: {e}"))?;
-
-    verify_pcm_signature(pcm_json, &signer_cert.public_key().subject_public_key.data)
+    verify_pcm_signature(pcm_json, &signer_public_key)
 }
 
 #[cfg(test)]
