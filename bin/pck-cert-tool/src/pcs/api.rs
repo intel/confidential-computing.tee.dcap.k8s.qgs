@@ -3,7 +3,7 @@
 
 //! Typed Intel PCS endpoint calls. Responses are returned unverified; see [`super::verify`].
 
-use super::client::{PCS_BASE_URL, handle_pcs_api_error};
+use super::client::{PCS_BASE_URL, send_pcs_request};
 use super::verify::validate_fmspc;
 use anyhow::{Context, Result};
 use serde::Serialize;
@@ -17,6 +17,18 @@ const INTEL_PCS_TCB_ENDPOINT: &str = "tcb";
 
 /// Intel PCS API endpoint for the Platform Composition Manifest (POST platformManifest).
 const INTEL_PCS_PCM_ENDPOINT: &str = "pcm";
+
+/// Response header with the platform FMSPC.
+const SGX_FMSPC: &str = "SGX-FMSPC";
+
+/// Response header with the PCK certificate issuer chain.
+const PCK_CERTIFICATE_ISSUER_CHAIN: &str = "SGX-PCK-Certificate-Issuer-Chain";
+
+/// Response header with the TCB Info issuer chain.
+const TCB_INFO_ISSUER_CHAIN: &str = "TCB-Info-Issuer-Chain";
+
+/// Response header with the PCM issuer chain.
+const PCM_ISSUER_CHAIN: &str = "PCM-Issuer-Chain";
 
 /// Request body for Intel PCS API PCK certificates config endpoint.
 #[derive(Serialize, Debug)]
@@ -41,14 +53,39 @@ pub struct PckCertsResponse {
     pub pck_certs_json: String,
 }
 
-/// Successful response from the TCB info endpoint.
+/// Signed collateral returned by Intel PCS, such as TCB Info or a Platform Composition Manifest.
 #[derive(Debug)]
-pub struct TcbInfoResponse {
-    /// Raw JSON body returned by the API.
+pub struct SignedPcsResponse {
+    /// Raw JSON body, kept verbatim since its signature covers the exact bytes.
     pub body: String,
-    /// Value of the `TCB-Info-Issuer-Chain` response header
-    /// (URL-encoded PEM chain: TCB Signing cert + Root CA).
+    /// Issuer chain response header (URL-encoded PEM chain: signing cert + Root CA).
     pub issuer_chain: String,
+}
+
+/// Returns the value of a required Intel PCS response header.
+fn required_header(response: &reqwest::Response, name: &str) -> Result<String> {
+    response
+        .headers()
+        .get(name)
+        .and_then(|v| v.to_str().ok())
+        .map(str::to_owned)
+        .with_context(|| format!("Missing {name} header in Intel PCS response"))
+}
+
+/// Sends a request for signed collateral (`what` names it in errors) and returns the body
+/// together with the `issuer_chain_header` value.
+async fn fetch_signed(
+    request: reqwest::RequestBuilder,
+    issuer_chain_header: &str,
+    what: &str,
+) -> Result<SignedPcsResponse> {
+    let response = send_pcs_request(request).await?;
+    let issuer_chain = required_header(&response, issuer_chain_header)?;
+    let body = response
+        .text()
+        .await
+        .with_context(|| format!("Failed to read {what} response body"))?;
+    Ok(SignedPcsResponse { body, issuer_chain })
 }
 
 /// Fetch PCK Certificates.
@@ -68,31 +105,11 @@ pub(super) async fn fetch_pck_certs(
         request = request.header("Ocp-Apim-Subscription-Key", key);
     }
 
-    let response = request
-        .send()
-        .await
-        .with_context(|| format!("HTTP POST to {url} failed"))?;
+    let response = send_pcs_request(request).await?;
 
-    // Check response status
-    if !response.status().is_success() {
-        return Err(handle_pcs_api_error(response, url.as_str()).await);
-    }
-
-    // Extract SGX-FMSPC and PCK certificate issuer chain headers
-    let fmspc = response
-        .headers()
-        .get("SGX-FMSPC")
-        .and_then(|v| v.to_str().ok())
-        .context("Missing SGX-FMSPC header in response")?
-        .to_string();
+    let fmspc = required_header(&response, SGX_FMSPC)?;
     validate_fmspc(&fmspc)?;
-
-    let cert_chain = response
-        .headers()
-        .get("SGX-PCK-Certificate-Issuer-Chain")
-        .and_then(|v| v.to_str().ok())
-        .context("Missing SGX-PCK-Certificate-Issuer-Chain header")?
-        .to_string();
+    let cert_chain = required_header(&response, PCK_CERTIFICATE_ISSUER_CHAIN)?;
 
     info!(fmspc = %fmspc, "Received PCK certificates");
 
@@ -109,16 +126,6 @@ pub(super) async fn fetch_pck_certs(
     })
 }
 
-/// Successful response from the Platform Composition Manifest (PCM) endpoint.
-pub struct PcmResponse {
-    /// Raw JSON body: the full signed PCM (`platformComposition`, `signature`,
-    /// `issuerCertificateChain`).
-    pub body: String,
-    /// Value of the `PCM-Issuer-Chain` response header (URL-encoded PEM chain:
-    /// PCM Signing cert + Root CA).
-    pub issuer_chain: String,
-}
-
 /// Fetch the Platform Composition Manifest (PCM) for a multi-package platform.
 ///
 /// Posts the platform manifest to Intel PCS and returns the full signed PCM JSON together with
@@ -128,7 +135,7 @@ pub async fn fetch_pcm(
     http_client: &reqwest::Client,
     api_key: Option<&str>,
     platform_manifest: &str,
-) -> Result<PcmResponse> {
+) -> Result<SignedPcsResponse> {
     let url = PCS_BASE_URL
         .join(INTEL_PCS_PCM_ENDPOINT)
         .context("Failed to construct PCM URL")?;
@@ -139,30 +146,9 @@ pub async fn fetch_pcm(
         request = request.header("Ocp-Apim-Subscription-Key", key);
     }
 
-    let response = request
-        .send()
-        .await
-        .with_context(|| format!("HTTP POST to {url} failed"))?;
-
-    if !response.status().is_success() {
-        return Err(handle_pcs_api_error(response, url.as_str()).await);
-    }
-
-    let issuer_chain = response
-        .headers()
-        .get("PCM-Issuer-Chain")
-        .and_then(|v| v.to_str().ok())
-        .context("Missing PCM-Issuer-Chain header in PCM response")?
-        .to_string();
-
-    let body = response
-        .text()
-        .await
-        .context("Failed to read PCM response body")?;
-
+    let pcm = fetch_signed(request, PCM_ISSUER_CHAIN, "PCM").await?;
     info!("Received Platform Composition Manifest");
-
-    Ok(PcmResponse { body, issuer_chain })
+    Ok(pcm)
 }
 
 /// Fetch SGX TCB Info using the FMSPC.
@@ -170,7 +156,7 @@ pub async fn fetch_pcm(
 pub(super) async fn fetch_tcb_info(
     http_client: &reqwest::Client,
     fmspc: &str,
-) -> Result<TcbInfoResponse> {
+) -> Result<SignedPcsResponse> {
     validate_fmspc(fmspc)?;
     info!(fmspc = %fmspc, "Fetching SGX TCB Info");
     let mut tcb_url = PCS_BASE_URL
@@ -183,30 +169,12 @@ pub(super) async fn fetch_tcb_info(
         urlencoding::encode(fmspc)
     )));
 
-    let response = http_client
-        .get(tcb_url.as_str())
-        .send()
-        .await
-        .with_context(|| format!("HTTP GET to {tcb_url} failed"))?;
-
-    // Check TCB response status
-    if !response.status().is_success() {
-        return Err(handle_pcs_api_error(response, tcb_url.as_str()).await);
-    }
-
-    let issuer_chain = response
-        .headers()
-        .get("TCB-Info-Issuer-Chain")
-        .and_then(|v| v.to_str().ok())
-        .context("Missing TCB-Info-Issuer-Chain header in TCB info response")?
-        .to_string();
-
-    let body = response
-        .text()
-        .await
-        .context("Failed to read TCB info response body")?;
-
+    let tcb_info = fetch_signed(
+        http_client.get(tcb_url.as_str()),
+        TCB_INFO_ISSUER_CHAIN,
+        "TCB info",
+    )
+    .await?;
     info!("Received SGX TCB Info");
-
-    Ok(TcbInfoResponse { body, issuer_chain })
+    Ok(tcb_info)
 }

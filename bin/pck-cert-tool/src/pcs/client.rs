@@ -133,8 +133,29 @@ pub fn parse_retry_after(value: Option<&str>) -> Duration {
         .min(MAX_RATE_LIMIT_RETRY_AFTER)
 }
 
+/// Sends a request to Intel PCS and returns the response if it succeeded. Error responses are
+/// returned as [`PcsRateLimited`] or [`PcsApiError`].
+pub(super) async fn send_pcs_request(
+    request: reqwest::RequestBuilder,
+) -> Result<reqwest::Response> {
+    let (http_client, request) = request.build_split();
+    let request = request.context("Failed to build Intel PCS request")?;
+    let method = request.method().clone();
+    let url = request.url().clone();
+
+    let response = http_client
+        .execute(request)
+        .await
+        .with_context(|| format!("HTTP {method} to {url} failed"))?;
+
+    if !response.status().is_success() {
+        return Err(handle_pcs_api_error(response, url.as_str()).await);
+    }
+    Ok(response)
+}
+
 /// Handle Intel PCS API error response.
-pub(super) async fn handle_pcs_api_error(response: reqwest::Response, url: &str) -> anyhow::Error {
+async fn handle_pcs_api_error(response: reqwest::Response, url: &str) -> anyhow::Error {
     let status = response.status();
 
     let rate_limited = (status == reqwest::StatusCode::TOO_MANY_REQUESTS).then(|| PcsRateLimited {

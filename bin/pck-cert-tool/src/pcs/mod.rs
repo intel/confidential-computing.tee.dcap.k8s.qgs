@@ -11,7 +11,7 @@ mod api;
 mod client;
 mod verify;
 
-pub use api::{PckCertsRequest, PcmResponse, fetch_pcm};
+pub use api::{PckCertsRequest, SignedPcsResponse, fetch_pcm};
 pub use client::{PcsApiError, PcsPause, PcsRateLimited, build_pcs_http_client};
 pub use verify::{FMSPC_HEX_LEN, is_fixed_len_hex, verify_pcm};
 
