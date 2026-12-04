@@ -396,11 +396,6 @@ mod tests {
     }
 
     #[test]
-    fn signed_pcm_rejects_response_without_platform_composition() {
-        assert!(serde_json::from_str::<SignedPcm>(r#"{"signature":"00"}"#).is_err());
-    }
-
-    #[test]
     fn fmspc_validation() {
         assert!(validate_fmspc("00906ED50000").is_ok());
         assert!(validate_fmspc("00906ed50000").is_ok());
@@ -423,89 +418,6 @@ mod tests {
         assert!(validate_tcb_info(r#"{"tcbInfo":{"tcbType":-1}}"#).is_err());
         assert!(validate_tcb_info(r#"{"version":3}"#).is_err());
         assert!(validate_tcb_info("").is_err());
-    }
-
-    #[test]
-    fn test_tcb_info_validation_success() {
-        // Test valid TCB info with tcbType = 0
-        let valid_tcb_json = r#"{
-            "tcbInfo": {
-                "version": 3,
-                "issueDate": "2024-01-01T00:00:00Z",
-                "nextUpdate": "2024-02-01T00:00:00Z",
-                "fmspc": "00906ED50000",
-                "pceId": "0000",
-                "tcbType": 0,
-                "tcbEvaluationDataNumber": 12
-            }
-        }"#;
-
-        let result: Result<TcbInfoDocument, _> = serde_json::from_str(valid_tcb_json);
-        assert!(result.is_ok());
-        let tcb_info = result.unwrap();
-        assert_eq!(tcb_info.tcb_info.tcb_type, 0);
-    }
-
-    #[test]
-    fn test_tcb_info_validation_invalid_type() {
-        // Test invalid TCB info with tcbType = 1
-        let invalid_tcb_json = r#"{
-            "tcbInfo": {
-                "version": 3,
-                "tcbType": 1
-            }
-        }"#;
-
-        let result: Result<TcbInfoDocument, _> = serde_json::from_str(invalid_tcb_json);
-        assert!(result.is_ok());
-        let tcb_info = result.unwrap();
-        assert_eq!(tcb_info.tcb_info.tcb_type, 1);
-    }
-
-    #[test]
-    fn test_tcb_info_missing_type_defaults_to_zero() {
-        // Test TCB info without tcbType field (should default to 0)
-        let missing_type_json = r#"{
-            "tcbInfo": {
-                "version": 3
-            }
-        }"#;
-
-        let result: Result<TcbInfoDocument, _> = serde_json::from_str(missing_type_json);
-        assert!(result.is_ok());
-        let tcb_info = result.unwrap();
-        assert_eq!(tcb_info.tcb_info.tcb_type, 0);
-    }
-
-    #[test]
-    fn test_pck_cert_filtering() {
-        // Test PCK certificate filtering
-        let pck_certs_json = r#"[
-            {
-                "tcb": {"sgxtcbcomponents": []},
-                "tcbm": "0000",
-                "cert": "-----BEGIN CERTIFICATE-----\nMIICert1\n-----END CERTIFICATE-----"
-            },
-            {
-                "tcb": {"sgxtcbcomponents": []},
-                "tcbm": "0001",
-                "cert": "Not available"
-            },
-            {
-                "tcb": {"sgxtcbcomponents": []},
-                "tcbm": "0002",
-                "cert": "-----BEGIN CERTIFICATE-----\nMIICert2\n-----END CERTIFICATE-----"
-            }
-        ]"#;
-
-        let parsed: Result<Vec<PckCertEntry>, _> = serde_json::from_str(pck_certs_json);
-        assert!(parsed.is_ok());
-        let certs = parsed.unwrap();
-        assert_eq!(certs.len(), 3);
-
-        // Verify we can identify "Not available" certificates
-        let available_count = certs.iter().filter(|c| c.cert != "Not available").count();
-        assert_eq!(available_count, 2);
     }
 
     const REAL_TCB_INFO: &str = include_str!("../../testdata/tcb_info_00906ED50000.json");

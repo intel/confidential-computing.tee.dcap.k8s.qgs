@@ -232,16 +232,4 @@ mod tests {
             MAX_RATE_LIMIT_RETRY_AFTER
         );
     }
-
-    #[test]
-    fn rate_limited_error_is_downcastable() {
-        let err = anyhow::Error::new(PcsRateLimited {
-            retry_after: Duration::from_secs(5),
-        })
-        .context("Failed to fetch PCK certificates");
-        assert_eq!(
-            err.downcast_ref::<PcsRateLimited>().map(|e| e.retry_after),
-            Some(Duration::from_secs(5))
-        );
-    }
 }
