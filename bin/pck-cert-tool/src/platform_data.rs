@@ -7,8 +7,8 @@
 //! registrar treats their contents as untrusted and validates them before using them to name
 //! Kubernetes objects or sending them to Intel PCS.
 
-use crate::pcs_client::PckCertsRequest;
-use anyhow::{Result, ensure};
+use crate::pcs::{PckCertsRequest, is_fixed_len_hex};
+use anyhow::{Context, Result, ensure};
 use k8s_openapi::ByteString;
 use std::collections::BTreeMap;
 
@@ -24,11 +24,6 @@ pub const PCE_ID_HEX_LEN: usize = 4;
 /// Maximum length, in hex characters, of a platform manifest. The EFI variable header encodes
 /// the manifest size as a `u16`, so its hex encoding can never be longer than this.
 pub const PLATFORM_MANIFEST_MAX_HEX_LEN: usize = u16::MAX as usize * 2;
-
-/// Returns true if `value` consists of exactly `N` ASCII hex digits.
-pub fn is_fixed_len_hex<const N: usize>(value: &str) -> bool {
-    value.len() == N && value.bytes().all(|b| b.is_ascii_hexdigit())
-}
 
 /// Returns a stable fingerprint (`sha256:<hex>`) of the registration inputs sent to Intel PCS.
 ///
@@ -61,7 +56,7 @@ pub fn prepare_registration(
         "Invalid platform-data secret name: expected a {QE_ID_HEX_LEN}-character hex QE ID"
     );
 
-    let request = PckCertsRequest::from_secret_data(data)?;
+    let request = pck_request_from_secret_data(data)?;
 
     ensure!(
         is_fixed_len_hex::<CPU_SVN_HEX_LEN>(&request.cpu_svn),
@@ -86,6 +81,23 @@ pub fn prepare_registration(
     );
 
     Ok(request)
+}
+
+/// Reads the (still unvalidated) PCS request fields from platform-data secret data.
+fn pck_request_from_secret_data(data: &BTreeMap<String, ByteString>) -> Result<PckCertsRequest> {
+    let field = |name: &str| -> Result<String> {
+        let bytes = data
+            .get(name)
+            .with_context(|| format!("Missing {name} field"))?;
+        // Raw bytes are hex-encoded data
+        String::from_utf8(bytes.0.clone()).with_context(|| format!("Invalid UTF-8 in {name}"))
+    };
+
+    Ok(PckCertsRequest {
+        platform_manifest: field("platform_manifest")?,
+        pce_id: field("pce_id")?,
+        cpu_svn: field("cpu_svn")?,
+    })
 }
 
 #[cfg(test)]

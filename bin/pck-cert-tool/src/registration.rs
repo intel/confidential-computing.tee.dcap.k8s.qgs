@@ -6,11 +6,12 @@
 //! [`resolve_platform`] does all Intel PCS work for one platform and returns what has to be
 //! stored; callers decide whether to apply it to the API server or write it to a file.
 
+use crate::cache::build_cache_blob;
 use crate::pck_secret::{
     CreatePckSecretInput, pck_secret_manifest, pck_secret_name, piid_index_secret_manifest,
 };
-use crate::pcs_client::{
-    PckCertsRequest, build_pcs_http_client, fetch_pcm, fetch_platform_cache, verify_pcm,
+use crate::pcs::{
+    PckCertsRequest, build_pcs_http_client, fetch_pcm, fetch_verified_pck_collateral, verify_pcm,
 };
 use crate::platform_data::{prepare_registration, registration_fingerprint};
 use anyhow::{Context, Result, bail};
@@ -39,22 +40,24 @@ pub async fn resolve_platform(
     request_body: &PckCertsRequest,
 ) -> Result<RegisteredPlatform> {
     info!("Requesting PCK certificates from Intel PCS API");
-    let platform_cache = fetch_platform_cache(http_client, api_key, request_body).await?;
+    let collateral = fetch_verified_pck_collateral(http_client, api_key, request_body).await?;
+    let (cache_data, expiration_time) = build_cache_blob(
+        &request_body.cpu_svn,
+        &collateral.tcb_info,
+        &collateral.pck_issuer_chain,
+        &collateral.pck_certs_json,
+    )?;
 
     let pcm = fetch_pcm(http_client, api_key, &request_body.platform_manifest).await?;
-    verify_pcm(
-        &pcm.body,
-        &pcm.issuer_chain,
-        &platform_cache.pck_issuer_chain,
-    )
-    .context("Failed to verify the Platform Composition Manifest")?;
+    verify_pcm(&pcm.body, &pcm.issuer_chain, &collateral.pck_issuer_chain)
+        .context("Failed to verify the Platform Composition Manifest")?;
 
     Ok(RegisteredPlatform {
         qe_id: qe_id.to_string(),
         pck_secret: CreatePckSecretInput {
-            fmspc: platform_cache.fmspc,
-            cache_data: platform_cache.cache_data,
-            expiration_time: platform_cache.expiration_time,
+            fmspc: collateral.fmspc,
+            cache_data,
+            expiration_time,
             namespace: namespace.to_string(),
             platform_data_fingerprint: registration_fingerprint(request_body),
             pck_secret_name: pck_secret_name(qe_id),
