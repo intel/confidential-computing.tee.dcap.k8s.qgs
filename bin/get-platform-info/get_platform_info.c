@@ -42,7 +42,7 @@ extern sgx_status_t sgx_ecall(const sgx_enclave_id_t eid,
 #define ECALL_IDE_GET_PCE_ENCRYPT_KEY 1
 
 // ECall index for PCE enclave function
-#define ECALL_GET_PC_INFO 0
+#define ECALL_GET_PC_INFO_WITHOUT_PPID 2
 
 // Structure matching ide_get_id parameters
 typedef struct {
@@ -61,19 +61,11 @@ typedef struct {
     uint8_t* p_pub_key;
 } ms_ide_get_pce_encrypt_key_t;
 
-// Structure matching get_pc_info parameters
+// Structure matching get_pc_info_without_ppid parameters
 typedef struct {
-    sgx_status_t retval;
-    sgx_report_t* p_report;
-    uint8_t* p_public_key;
-    uint32_t key_size;
-    uint8_t crypto_suite;
-    uint8_t* p_encrypted_ppid;
-    uint32_t encrypted_ppid_buf_size;
-    uint32_t* p_encrypted_ppid_out_size;
+    uint32_t retval;
     sgx_pce_info_t* p_pce_info;
-    uint8_t* p_signature_scheme;
-} ms_get_pc_info_t;
+} ms_get_pc_info_without_ppid_t;
 
 static int load_enclave(const char* enclave_path, sgx_enclave_id_t* p_eid)
 {
@@ -119,8 +111,7 @@ static int call_ide_get_id(sgx_enclave_id_t eid, sgx_status_t* p_ecall_ret, sgx_
     return 0;
 }
 
-static void print_json_output(const uint8_t* cpu_svn, const uint8_t* enc_ppid,
-                              const uint8_t* pce_id, const uint8_t* pce_svn,
+static void print_json_output(const uint8_t* cpu_svn, const uint8_t* pce_id, const uint8_t* pce_svn,
                               const uint8_t* qe_id)
 {
     printf("{");
@@ -129,13 +120,6 @@ static void print_json_output(const uint8_t* cpu_svn, const uint8_t* enc_ppid,
     printf("\"cpu_svn\":\"");
     for (int i = 0; i < CPU_SVN_LENGTH; i++) {
         printf("%02x", cpu_svn[i]);
-    }
-    printf("\",");
-
-    // enc_ppid
-    printf("\"enc_ppid\":\"");
-    for (int i = 0; i < REF_RSA_OAEP_3072_MOD_SIZE; i++) {
-        printf("%02x", enc_ppid[i]);
     }
     printf("\",");
 
@@ -166,17 +150,17 @@ static void print_json_output(const uint8_t* cpu_svn, const uint8_t* enc_ppid,
 static int call_ide_get_pce_encrypt_key(sgx_enclave_id_t eid,
                                          sgx_status_t* p_ecall_ret,
                                          sgx_target_info_t* p_pce_target,
-                                         sgx_report_t* p_report,
-                                         uint8_t* p_pub_key,
-                                         uint32_t key_size)
+                                         sgx_report_t* p_report)
 {
+    // Required by the ECALL but discarded: only the report is used.
+    uint8_t pub_key[REF_RSA_OAEP_3072_MOD_SIZE + REF_RSA_OAEP_3072_EXP_SIZE] = {0};
     ms_ide_get_pce_encrypt_key_t ms;
     ms.p_pce_target = p_pce_target;
     ms.p_report = p_report;
     ms.crypto_suite = (uint8_t)PCE_ALG_RSA_OAEP_3072;
     ms.cert_key_type = (uint16_t)PPID_RSA3072_ENCRYPTED;
-    ms.key_size = key_size;
-    ms.p_pub_key = p_pub_key;
+    ms.key_size = sizeof(pub_key);
+    ms.p_pub_key = pub_key;
 
     sgx_status_t status = sgx_ecall(eid, ECALL_IDE_GET_PCE_ENCRYPT_KEY, NULL, &ms);
     if (status != SGX_SUCCESS) {
@@ -188,49 +172,20 @@ static int call_ide_get_pce_encrypt_key(sgx_enclave_id_t eid,
     return 0;
 }
 
-static int call_get_pc_info(sgx_enclave_id_t eid,
-                             sgx_status_t* p_ecall_ret,
-                             sgx_report_t* p_report,
-                             uint8_t* p_public_key,
-                             uint32_t key_size,
-                             uint8_t* p_encrypted_ppid,
-                             uint32_t encrypted_ppid_buf_size,
-                             sgx_pce_info_t* p_pce_info)
+static int call_get_pc_info_without_ppid(sgx_enclave_id_t eid,
+                                         uint32_t* p_ecall_ret,
+                                         sgx_pce_info_t* p_pce_info)
 {
-    uint32_t encrypted_ppid_out_size = 0;
-    uint8_t signature_scheme = 0;
-
-    ms_get_pc_info_t ms;
-    ms.p_report = p_report;
-    ms.p_public_key = p_public_key;
-    ms.key_size = key_size;
-    ms.crypto_suite = (uint8_t)PCE_ALG_RSA_OAEP_3072;
-    ms.p_encrypted_ppid = p_encrypted_ppid;
-    ms.encrypted_ppid_buf_size = encrypted_ppid_buf_size;
-    ms.p_encrypted_ppid_out_size = &encrypted_ppid_out_size;
+    ms_get_pc_info_without_ppid_t ms;
     ms.p_pce_info = p_pce_info;
-    ms.p_signature_scheme = &signature_scheme;
 
-    sgx_status_t status = sgx_ecall(eid, ECALL_GET_PC_INFO, NULL, &ms);
+    sgx_status_t status = sgx_ecall(eid, ECALL_GET_PC_INFO_WITHOUT_PPID, NULL, &ms);
     if (status != SGX_SUCCESS) {
-        fprintf(stderr, "ERROR: sgx_ecall (get_pc_info) failed: 0x%04x\n", status);
+        fprintf(stderr, "ERROR: sgx_ecall (get_pc_info_without_ppid) failed: 0x%04x\n", status);
         return -1;
     }
 
     *p_ecall_ret = ms.retval;
-
-    // Validate signature scheme
-    if (signature_scheme != PCE_NIST_P256_ECDSA_SHA256) {
-        fprintf(stderr, "ERROR: PCE returned incorrect signature scheme.\n");
-        return -1;
-    }
-
-    // Validate encrypted PPID size
-    if (encrypted_ppid_out_size != REF_RSA_OAEP_3072_MOD_SIZE) {
-        fprintf(stderr, "ERROR: PCE returned incorrect encrypted PPID size.\n");
-        return -1;
-    }
-
     return 0;
 }
 
@@ -241,9 +196,8 @@ static int get_platform_info(void)
     sgx_enclave_id_t pce_enclave_eid = 0;
     sgx_target_info_t pce_target_info = {0};
     sgx_report_t id_enclave_report = {0};
-    uint8_t enc_public_key[REF_RSA_OAEP_3072_MOD_SIZE + REF_RSA_OAEP_3072_EXP_SIZE] = {0};
-    uint8_t encrypted_ppid[REF_RSA_OAEP_3072_MOD_SIZE] = {0};
     sgx_pce_info_t pce_info = {0};
+    uint32_t pce_ret = 0;
     sgx_key_128bit_t platform_id = {0};
     int ret = 0;
 
@@ -267,10 +221,9 @@ static int get_platform_info(void)
         goto cleanup;
     }
 
-    // Get PCE encryption key from ID enclave
+    // The ID enclave report targeted at the PCE is the source of cpu_svn
     if (call_ide_get_pce_encrypt_key(id_enclave_eid, &sgx_status, &pce_target_info,
-                                      &id_enclave_report, enc_public_key,
-                                      sizeof(enc_public_key)) != 0) {
+                                      &id_enclave_report) != 0) {
         ret = -1;
         goto cleanup;
     }
@@ -281,17 +234,14 @@ static int get_platform_info(void)
         goto cleanup;
     }
 
-    // Call get_pc_info on PCE enclave
-    if (call_get_pc_info(pce_enclave_eid, &sgx_status, &id_enclave_report,
-                         enc_public_key, sizeof(enc_public_key),
-                         encrypted_ppid, sizeof(encrypted_ppid),
-                         &pce_info) != 0) {
+    // Get PCE ID and ISV SVN from PCE enclave
+    if (call_get_pc_info_without_ppid(pce_enclave_eid, &pce_ret, &pce_info) != 0) {
         ret = -1;
         goto cleanup;
     }
 
-    if (SGX_SUCCESS != sgx_status) {
-        fprintf(stderr, "ERROR: get_pc_info returned error: 0x%04x\n", sgx_status);
+    if (pce_ret != 0) {
+        fprintf(stderr, "ERROR: get_pc_info_without_ppid returned error: 0x%04x\n", pce_ret);
         ret = -1;
         goto cleanup;
     }
@@ -309,7 +259,7 @@ static int get_platform_info(void)
     }
 
     // Print JSON output
-    print_json_output(id_enclave_report.body.cpu_svn.svn, encrypted_ppid,
+    print_json_output(id_enclave_report.body.cpu_svn.svn,
                       (uint8_t*)&pce_info.pce_id, (uint8_t*)&pce_info.pce_isv_svn,
                       (uint8_t*)&platform_id);
 
