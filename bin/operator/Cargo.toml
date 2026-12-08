@@ -15,6 +15,6 @@ tracing = { workspace = true }
 tracing-subscriber = { workspace = true }
 
 thiserror = "2.0"
-serde-saphyr = "2.0"
+serde-saphyr = "3.0"
 schemars = "1"
 jiff = { version = "1.0", default-features = false, features = ["std", "serde"] }
