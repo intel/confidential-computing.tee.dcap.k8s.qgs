@@ -9,30 +9,33 @@
 
 mod api;
 mod client;
+mod collateral;
 mod verify;
 
-pub use api::{PckCertsRequest, SignedPcsResponse, fetch_pcm};
-pub use client::{PcsApiError, PcsPause, PcsRateLimited, build_pcs_http_client};
-pub use verify::{FMSPC_HEX_LEN, is_fixed_len_hex, verify_pcm};
-
 use anyhow::Result;
+pub use api::PckCertsRequest;
+pub(crate) use api::{SignedPcsResponse, fetch_pcm};
+pub use client::{PcsApiError, PcsPause, PcsRateLimited, build_pcs_http_client};
+pub use collateral::{fetch_collateral, parse_fmspc};
 use tracing::debug;
+pub use verify::is_fixed_len_hex;
+pub(crate) use verify::verify_pcm;
 
 /// Verified PCK certificates and TCB Info for one platform.
 #[derive(Debug)]
-pub struct VerifiedPckCollateral {
-    pub fmspc: String,
+pub(crate) struct VerifiedPckCollateral {
+    pub(crate) fmspc: String,
     /// PCK certificate issuer chain (URL-encoded PEM), the trust anchor for verifying other PCS
     /// collateral.
-    pub pck_issuer_chain: String,
+    pub(crate) pck_issuer_chain: String,
     /// PCK certificates JSON with unavailable entries removed (certificates kept URL-encoded).
-    pub pck_certs_json: String,
+    pub(crate) pck_certs_json: String,
     /// Signed TCB Info JSON for `fmspc`.
-    pub tcb_info: String,
+    pub(crate) tcb_info: String,
 }
 
 /// Fetches the PCK certificates and the matching TCB Info from Intel PCS and verifies them.
-pub async fn fetch_verified_pck_collateral(
+pub(crate) async fn fetch_verified_pck_collateral(
     http_client: &reqwest::Client,
     api_key: Option<&str>,
     request_body: &PckCertsRequest,

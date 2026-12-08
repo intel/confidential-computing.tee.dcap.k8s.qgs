@@ -9,11 +9,22 @@ use std::time::{Duration, Instant};
 use tracing::error;
 use url::Url;
 
-/// Intel PCS API base URL (with trailing slash for proper join behavior).
-const INTEL_PCS_API_BASE_URL: &str = "https://api.trustedservices.intel.com/sgx/certification/v4/";
+/// Intel PCS API version used by this client.
+const INTEL_PCS_API_VERSION: u8 = 4;
 
-pub(super) static PCS_BASE_URL: LazyLock<Url> =
-    LazyLock::new(|| Url::parse(INTEL_PCS_API_BASE_URL).expect("Invalid Intel PCS API base URL"));
+/// Intel PCS API base URL (with trailing slash for proper join behavior).
+const INTEL_PCS_API_HOST: &str = "https://api.trustedservices.intel.com/";
+
+fn pcs_base_url(environment: &str) -> Url {
+    let host = Url::parse(INTEL_PCS_API_HOST).expect("Invalid Intel PCS API host");
+    host.join(&format!(
+        "{environment}/certification/v{INTEL_PCS_API_VERSION}/"
+    ))
+    .expect("Invalid Intel PCS API base URL")
+}
+
+pub(super) static PCS_BASE_SGX_URL: LazyLock<Url> = LazyLock::new(|| pcs_base_url("sgx"));
+pub(super) static PCS_BASE_TDX_URL: LazyLock<Url> = LazyLock::new(|| pcs_base_url("tdx"));
 
 /// Connection timeout for Intel PCS API requests.
 const PCS_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -22,10 +33,10 @@ const PCS_CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
 const PCS_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Delay assumed when Intel PCS returns 429 without a usable `Retry-After` header.
-pub const DEFAULT_RATE_LIMIT_RETRY_AFTER: Duration = Duration::from_secs(60);
+const DEFAULT_RATE_LIMIT_RETRY_AFTER: Duration = Duration::from_secs(60);
 
 /// Upper bound for a `Retry-After` delay requested by Intel PCS.
-pub const MAX_RATE_LIMIT_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
+const MAX_RATE_LIMIT_RETRY_AFTER: Duration = Duration::from_secs(60 * 60);
 
 /// Intel PCS rejected a request with 429 Too Many Requests.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -49,9 +60,9 @@ impl std::error::Error for PcsRateLimited {}
 /// Intel PCS rejected a request with an error status other than 429.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PcsApiError {
-    pub status: reqwest::StatusCode,
-    pub error_code: String,
-    pub error_message: String,
+    status: reqwest::StatusCode,
+    error_code: String,
+    error_message: String,
 }
 
 impl PcsApiError {
@@ -125,7 +136,7 @@ pub fn build_pcs_http_client() -> Result<reqwest::Client> {
 /// Parses a `Retry-After` header value given in delta-seconds. Missing or unparsable values
 /// (including the HTTP-date form) fall back to [`DEFAULT_RATE_LIMIT_RETRY_AFTER`]; the result is
 /// capped at [`MAX_RATE_LIMIT_RETRY_AFTER`].
-pub fn parse_retry_after(value: Option<&str>) -> Duration {
+fn parse_retry_after(value: Option<&str>) -> Duration {
     value
         .and_then(|v| v.trim().parse::<u64>().ok())
         .map(Duration::from_secs)
