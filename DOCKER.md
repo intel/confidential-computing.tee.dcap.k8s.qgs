@@ -95,3 +95,6 @@ cosign verify \
 Verify the Helm chart the same way, using the chart reference `ghcr.io/intel/intel-tdx-qgs:<chart-version>`.
 
 To enforce the signature in Kubernetes, use a [policy manager](https://docs.sigstore.dev/policy-controller/overview/) that supports Sigstore bundles in OCI referrers (e.g. policy-controller v0.14.0 or newer) with [keyless authorities](https://docs.sigstore.dev/policy-controller/overview/#configuring-keyless-authorities). Without admission-time enforcement, signatures are not checked when pods are created.
+
+The standalone `pck-cert-tool` release binary is signed the same way; see its
+[installation instructions](bin/pck-cert-tool/README.md#installation) for verification.

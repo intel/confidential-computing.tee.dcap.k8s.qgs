@@ -96,13 +96,38 @@ Get PCK certificates from a Kubernetes secret and write to a file, continuously 
 
 ## Installation
 
-Build the utility from the workspace root:
+Each release includes a static Linux x86_64 binary for running the `collateral` commands outside
+the cluster, e.g. on a system with Intel PCS access in the [offline flow](#offline-flow). Replace
+`<version>` with the release version (e.g. `0.28.0` for tag `v0.28.0`), then download, verify and
+extract it:
+
+```bash
+base=https://github.com/intel/confidential-computing.tee.dcap.k8s.qgs/releases/download/v<version>
+curl -fsSLO "${base}/pck-cert-tool-<version>-x86_64-linux.tar.gz"
+curl -fsSLO "${base}/SHA256SUMS"
+curl -fsSLO "${base}/SHA256SUMS.sigstore.json"
+
+# Verify the checksums file was signed by the release workflow (cosign v3 or newer),
+# then verify the tarball against it.
+cosign verify-blob \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/intel/confidential-computing.tee.dcap.k8s.qgs/.github/workflows/release.yaml@refs/tags/v<version> \
+  SHA256SUMS
+sha256sum -c SHA256SUMS
+
+tar xzf pck-cert-tool-<version>-x86_64-linux.tar.gz
+./pck-cert-tool-<version>-x86_64-linux/pck-cert-tool --help
+```
+
+To build the utility from the workspace root instead:
 
 ```bash
 cargo build --release -p pck-cert-tool
 ```
 
-The binary will be available at `target/release/pck-cert-tool`
+The binary will be available at `target/release/pck-cert-tool`. To build the release tarball,
+run `docker build --target release --output type=local,dest=dist -f build/pck-cert-tool/Dockerfile .`
 
 ## Usage
 
@@ -457,18 +482,9 @@ kubectl get secret a1b2c3d4e5f6 -n default -o jsonpath='{.data.platform_manifest
 
 ### Prerequisites
 
-Available `pck-cert-tool` binary on a node with Intel PCS access, and a node without Intel PCS access (e.g., an offline cluster).
-
-Tool can be built:
-- [from source](#Installation)
-- or extracted from the container image:
-   ```bash
-   PCK_CERT_TOOL_IMAGE=docker.io/intel/intel-tdx-qgs:latest
-   cid=$(docker create $PCK_CERT_TOOL_IMAGE) && \
-     docker cp "$cid":/usr/local/bin/pck-cert-tool ./pck-cert-tool && \
-     docker rm "$cid" && \
-     chmod +x ./pck-cert-tool
-   ```
+A `pck-cert-tool` binary on a system with Intel PCS access, and a node without Intel PCS access
+(e.g., an offline cluster). Use the static binary [from a release](#installation), or
+[build it from source](#installation).
 
 ### Steps
 
