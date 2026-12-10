@@ -22,6 +22,7 @@ spec:
         imagePullPolicy: IfNotPresent
         command:
         - pck-cert-tool
+        - node
         - get-platforms
         - -p
         - /usr/local/bin/get_platform_info
@@ -72,6 +73,7 @@ spec:
         restartPolicy: Always
         command:
         - pck-cert-tool
+        - node
         - get-certificates
         - -i
         - /run/dcap/platform/id
@@ -112,6 +114,7 @@ spec:
           exec:
             command:
             - pck-cert-tool
+            - node
             - probe
             - cache-ready
             - /run/dcap/cache/.dcap-qcnl
@@ -149,6 +152,7 @@ spec:
           exec:
             command:
             - pck-cert-tool
+            - node
             - probe
             - check-socket
             - /var/run/tdx-qgs/qgs.socket
@@ -158,6 +162,7 @@ spec:
           exec:
             command:
             - pck-cert-tool
+            - node
             - probe
             - check-socket
             - /var/run/tdx-qgs/qgs.socket

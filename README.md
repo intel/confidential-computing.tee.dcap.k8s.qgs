@@ -17,8 +17,8 @@ This follows the [Indirect Registration](https://cc-enabling.trustedservices.int
 
 ## How It Works
 
-1. **①** The QGS Pod's `Init: Get Platform Info` container (`pck-cert-tool get-platforms`) collects platform data (CPU SVN, PCE ID, PCE SVN, QE ID, platform manifest) and creates a Platform Data Secret (`type=platform-data`).
-2. **②** The PCK Cert Registrar Pod (`pck-cert-tool register`) watches for new Platform Data Secrets.
+1. **①** The QGS Pod's `Init: Get Platform Info` container (`pck-cert-tool node get-platforms`) collects platform data (CPU SVN, PCE ID, PCE SVN, QE ID, platform manifest) and creates a Platform Data Secret (`type=platform-data`).
+2. **②** The PCK Cert Registrar Pod (`pck-cert-tool collateral generation --watch`) watches for new Platform Data Secrets.
 3. **③④** The Registrar exchanges the platform data with Intel PCS (`/pckcerts/config`, `/tcb`) for matching PCK certificates and TCB info (Online mode only).
 4. **⑤⑥⑦** The Registrar writes a PCK Cert Secret (`fmspc=...`); the QGS Pod's `Init: Watch Certificates` container watches and mounts it into the node's local QPL cache, so the `Main: TDX QGS` container can generate attestation quotes without fetching its own PCK certificate from Intel PCS at request time.
 
@@ -26,7 +26,7 @@ See [QUICKSTART.md](QUICKSTART.md) to deploy end-to-end.
 
 ## Components
 
-- [pck-cert-tool](bin/pck-cert-tool/README.md) — CLI for collecting platform data and provisioning PCK certificates
+- [pck-cert-tool](bin/pck-cert-tool/README.md) — CLI for collecting platform data, provisioning PCK certificates and fetching Intel PCS collateral
 - [intel-tdx-dcap-operator](bin/operator/README.md) — Kubernetes operator managing the QGS lifecycle via the `TdxQuoteGenerationService` CRD
 - [Container images](DOCKER.md) — build and deployment guide
 

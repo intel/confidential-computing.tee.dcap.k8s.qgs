@@ -90,7 +90,7 @@
   <rect x="670" y="250" width="180" height="95" class="box" rx="3"/>
   <text x="760" y="270" class="label" text-anchor="middle" font-weight="bold">Registrar Pod</text>
   <text x="760" y="290" class="small" text-anchor="middle">PCK Cert Registrar</text>
-  <text x="760" y="307" class="small" text-anchor="middle" fill="#1565c0">(pck-cert-tool register)</text>
+  <text x="760" y="307" class="small" text-anchor="middle" fill="#1565c0">(pck-cert-tool collateral generation)</text>
   <text x="760" y="325" class="small" text-anchor="middle">Watches platform-data</text>
   <text x="760" y="338" class="small" text-anchor="middle">Creates PCK secrets</text>
 

@@ -37,7 +37,7 @@ docker run --rm intel-tdx-qgs:latest pck-cert-tool --version
 docker run --rm intel-tdx-qgs:latest get_platform_info
 ```
 
-### Run get-platforms command
+### Run node get-platforms command
 
 This requires access to EFI variables and SGX devices. The runtime masks `/sys/firmware` in
 unprivileged containers, so mount the EFI variables elsewhere and point `-e` to them:
@@ -51,10 +51,10 @@ docker run --rm \
   -v ~/.kube:/root/.kube:ro \
   --entrypoint pck-cert-tool \
   intel-tdx-qgs:latest \
-  get-platforms -p /usr/local/bin/get_platform_info -e /run/efivars -n default
+  node get-platforms -p /usr/local/bin/get_platform_info -e /run/efivars -n default
 ```
 
-### Run get-certificates command
+### Run node get-certificates command
 
 ```bash
 docker run --rm \
@@ -62,14 +62,14 @@ docker run --rm \
   -v /path/to/certs:/output \
   -v ~/.kube:/root/.kube:ro \
   intel-tdx-qgs:latest \
-  pck-cert-tool get-certificates -i /run/dcap/platform/id -o /output -n default
+  pck-cert-tool node get-certificates -i /run/dcap/platform/id -o /output -n default
 ```
 
 ## Required Permissions
 
-- **For get-platforms**: Requires read access to the EFI variables and access to the SGX devices
-- **For get-certificates**: Requires Kubernetes API access (via kubeconfig or service account)
-- **For register**: Requires Kubernetes API access and Intel PCS API key
+- **For node get-platforms**: Requires read access to the EFI variables and access to the SGX devices
+- **For node get-certificates**: Requires Kubernetes API access (via kubeconfig or service account)
+- **For collateral generation --watch**: Requires Kubernetes API access and Intel PCS API key
 - **SGX devices**: `/dev/sgx_enclave` and `/dev/sgx_provision` must be accessible via `sgx.intel.com/*` device plugin resoures.
 
 NB: Cluster admins are expected to configure Pod Security Admission and Resource Quotas for all namespaces such that unwanted QGS hostPath volume access and/or `sgx.intel.com/*` resource use are blocked.
