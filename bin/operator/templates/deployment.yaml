@@ -22,7 +22,9 @@ spec:
         imagePullPolicy: IfNotPresent
         command:
         - pck-cert-tool
-        - register
+        - collateral
+        - generation
+        - --watch
         - -n
         - $(NAMESPACE)
         env:

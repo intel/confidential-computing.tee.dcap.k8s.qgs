@@ -41,6 +41,7 @@ spec:
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           command:
             - pck-cert-tool
+            - node
             - get-platforms
             - -p
             - /usr/local/bin/get_platform_info
@@ -92,6 +93,7 @@ spec:
           restartPolicy: Always
           command:
             - pck-cert-tool
+            - node
             - get-certificates
             {{- if eq .Values.tdxQuoteGenerationService.mode "External" }}
             - --id
@@ -139,6 +141,7 @@ spec:
             exec:
               command:
                 - pck-cert-tool
+                - node
                 - probe
                 - cache-ready
                 - /run/dcap/cache/.dcap-qcnl
@@ -176,6 +179,7 @@ spec:
             exec:
               command:
                 - pck-cert-tool
+                - node
                 - probe
                 - check-socket
                 - /var/run/tdx-qgs/qgs.socket
@@ -185,6 +189,7 @@ spec:
             exec:
               command:
                 - pck-cert-tool
+                - node
                 - probe
                 - check-socket
                 - /var/run/tdx-qgs/qgs.socket

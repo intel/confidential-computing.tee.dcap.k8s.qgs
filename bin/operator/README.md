@@ -241,9 +241,9 @@ rules:
 
 | Command | Secrets Operations | Verbs Needed |
 |---------|-------------------|--------------|
-| **get-platforms** | Creates platform-data secrets | create, patch |
-| **register** | Watches platform-data, creates PCK certs | get, list, watch, create, patch |
-| **get-certificates** | Reads PCK certs, watches updates | get, watch |
+| **node get-platforms** | Creates platform-data secrets | create, patch |
+| **collateral generation --watch** | Watches platform-data, creates PCK certs | get, list, watch, create, patch |
+| **node get-certificates** | Reads PCK certs, watches updates | get, watch |
 
 The QGS DaemonSet and the registrar share the `intel-tdx-dcap-qgs` ServiceAccount. Its Role grants
 `get`, `list`, `watch`, `create`, and `patch` on all Secrets in the namespace, because the

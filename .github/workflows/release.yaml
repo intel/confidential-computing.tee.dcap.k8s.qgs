@@ -203,3 +203,75 @@ jobs:
         run: |
           echo "${{ secrets.GITHUB_TOKEN }}" | cosign login ghcr.io --username "${{ github.actor }}" --password-stdin
           cosign sign --yes "${{ steps.push.outputs.ref }}"
+
+  binary:
+    name: Build pck-cert-tool release binary
+    needs:
+      - tag_fix
+    runs-on: ubuntu-26.04
+    env:
+      VERSION: ${{ needs.tag_fix.outputs.fixed_tag }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Set up Docker Buildx
+        uses: docker/setup-buildx-action@594f3bf4285d9ea8dc53c9a0c9c4092420091003 # v4.4.0
+
+      - name: Build release tarball
+        run: |
+          docker buildx build --target release --output type=local,dest=dist \
+            -f build/pck-cert-tool/Dockerfile .
+
+      - name: Verify tarball version and checksum
+        working-directory: dist
+        run: |
+          tarball="pck-cert-tool-${VERSION}-x86_64-linux.tar.gz"
+          if [ ! -f "${tarball}" ]; then
+            echo "::error::Expected ${tarball}, got: $(ls)"
+            exit 1
+          fi
+          sha256sum "${tarball}" > SHA256SUMS
+          cat SHA256SUMS
+
+      - name: Upload release files
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: pck-cert-tool
+          path: dist/
+          if-no-files-found: error
+
+  github_release:
+    name: Sign and publish release binaries
+    needs:
+      - tag_fix
+      - build
+      - helm
+      - binary
+    runs-on: ubuntu-26.04
+    permissions:
+      contents: write
+      id-token: write
+    env:
+      GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ github.ref_name }}
+    steps:
+      - name: Download release files
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: pck-cert-tool
+          path: dist
+
+      - name: Install cosign
+        uses: sigstore/cosign-installer@881c63bd87e38389154debd8331404ce7ca8a3ab # v4.1.4
+
+      - name: Keyless sign checksums
+        working-directory: dist
+        run: |
+          sha256sum -c SHA256SUMS
+          cosign sign-blob --yes --bundle SHA256SUMS.sigstore.json SHA256SUMS
+
+      - name: Upload to GitHub release
+        working-directory: dist
+        run: gh release upload "${TAG}" --clobber -- *

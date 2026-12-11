@@ -51,26 +51,43 @@ const ZERO_ID: &str = "00000000000000000000000000000000";
 type PlatformInfo = ([u8; 32], [u8; 4], [u8; 4], [u8; 32]);
 
 #[derive(Parser, Debug)]
-#[command(author, version, about = "PCK Certificate Tool", long_about = None)]
+#[command(author, version, about = "Intel PCS and PCK certificate tool", long_about = None)]
 struct Args {
     #[command(subcommand)]
     command: Commands,
 }
 
-#[derive(Parser, Debug)]
+#[derive(Subcommand, Debug)]
 enum Commands {
+    /// Fetch quote generation and quote verification collateral from Intel PCS
+    #[command(subcommand)]
+    Collateral(CollateralCommands),
+    /// Per-node helpers run by the QGS DaemonSet
+    #[command(subcommand, hide = true)]
+    Node(NodeCommands),
+}
+
+#[derive(Subcommand, Debug)]
+enum CollateralCommands {
+    /// Fetch quote generation and platform registration collateral
+    ///
+    /// Fetches the PCK certificates, TCB Info and PCM for platform-data Secrets, either from a
+    /// file or by watching the cluster. Fetching PCK certificates also registers the platforms
+    /// with Intel PCS.
+    Generation(GenerationArgs),
+    /// Fetch quote verification collateral (TDX TCB Info, TDQE identity and CRLs) for FMSPCs
+    Verification(VerificationArgs),
+}
+
+#[derive(Subcommand, Debug)]
+enum NodeCommands {
     /// Get platform data and create Kubernetes secrets
     GetPlatforms(GetPlatformsArgs),
     /// Get PCK certificates from secret and write to file, watching for updates
     GetCertificates(GetCertificatesArgs),
-    /// Watch platform-data secrets and register them with Intel PCS to get PCK certificates
-    /// or register them from a JSON file, writing the resulting PCK certificates to file prepared
-    /// to be applied to the cluster as Kubernetes secrets
-    Register(RegisterArgs),
     /// Readiness/liveness probe helpers (exit 0 = ok, 1 = not ok)
-    Probe(ProbeArgs),
-    /// Fetch public Intel PCS validation collateral
-    Fetch(FetchCollateralArgs),
+    #[command(subcommand)]
+    Probe(ProbeCommands),
 }
 
 #[derive(Parser, Debug)]
@@ -103,7 +120,7 @@ struct GetPlatformsArgs {
 #[derive(Parser, Debug)]
 #[command(group(clap::ArgGroup::new("id_source").required(true).args(["id_file", "id"])))]
 struct GetCertificatesArgs {
-    /// Path to a file containing the real SGX QE ID (e.g. written by `get-platforms
+    /// Path to a file containing the real SGX QE ID (e.g. written by `node get-platforms
     /// --id-file` onto a shared volume). Mutually exclusive with --id. Avoids needing SGX
     /// enclave/device access in this container. The value MUST be the real SGX QE ID for this
     /// node: it's used to build both the `<id>-pck` secret name and the on-disk cache file
@@ -130,7 +147,8 @@ struct GetCertificatesArgs {
 }
 
 #[derive(Parser, Debug)]
-struct RegisterArgs {
+#[command(group(clap::ArgGroup::new("mode").required(true).args(["watch", "input_file"])))]
+struct GenerationArgs {
     /// Intel PCS API key for Ocp-Apim-Subscription-Key header (optional)
     #[arg(short, long)]
     api_key: Option<String>,
@@ -139,8 +157,13 @@ struct RegisterArgs {
     #[arg(short, long, default_value = "default")]
     namespace: String,
 
-    /// platform-data Secrets file (`kubectl get secret -l type=platform-data -o yaml`); enables
-    /// finite file mode and requires --output-file
+    /// Keep watching the platform-data Secrets in the cluster and store the results as
+    /// Kubernetes Secrets
+    #[arg(long)]
+    watch: bool,
+
+    /// platform-data Secrets file (`kubectl get secret -l type=platform-data -o yaml`);
+    /// requires --output-file
     #[arg(short = 'i', long, requires = "output_file")]
     input_file: Option<PathBuf>,
 
@@ -150,7 +173,7 @@ struct RegisterArgs {
 }
 
 #[derive(Parser, Debug)]
-pub struct FetchCollateralArgs {
+struct VerificationArgs {
     /// FMSPC to retrieve. Repeat or use comma-separated values; omit to retrieve all FMSPCs.
     #[arg(
         long,
@@ -158,22 +181,11 @@ pub struct FetchCollateralArgs {
         value_delimiter = ',',
         num_args = 1..
     )]
-    pub fmspc: Vec<String>,
+    fmspc: Vec<String>,
 
-    /// Verification collateral JSON output file.
-    #[arg(
-        short = 'o',
-        long = "output_file",
-        visible_alias = "output-file",
-        default_value = "platform_collaterals.json"
-    )]
-    pub output_file: PathBuf,
-}
-
-#[derive(Parser, Debug)]
-struct ProbeArgs {
-    #[command(subcommand)]
-    command: ProbeCommands,
+    /// Verification collateral JSON output file
+    #[arg(short = 'o', long, default_value = "platform_collaterals.json")]
+    output_file: PathBuf,
 }
 
 #[derive(Subcommand, Debug)]
@@ -254,7 +266,7 @@ fn get_platform_info(binary_path: &Path) -> Result<PlatformInfo> {
     Ok((cpu_svn, pce_id, pce_svn, qe_id))
 }
 
-/// Read the ID previously written to a plain-text file by `get-platforms --id-file`,
+/// Read the ID previously written to a plain-text file by `node get-platforms --id-file`,
 /// validating it's a well-formed QE ID (fixed-length hex string).
 fn get_id_from_file(path: &Path) -> Result<String> {
     let contents = fs::read_to_string(path)
@@ -807,7 +819,31 @@ async fn main() -> Result<()> {
     let args = Args::parse();
 
     match args.command {
-        Commands::GetPlatforms(get_args) => {
+        Commands::Collateral(CollateralCommands::Generation(generation_args)) => {
+            let api_key = generation_args.api_key.or_else(|| {
+                std::env::var("INTEL_PCS_API_KEY")
+                    .ok()
+                    .filter(|s| !s.is_empty())
+            });
+
+            // clap requires either --watch or --input-file together with --output-file
+            match generation_args.input_file.zip(generation_args.output_file) {
+                Some((input_file, output_file)) => {
+                    register_from_file(
+                        api_key.as_deref(),
+                        &generation_args.namespace,
+                        &input_file,
+                        &output_file,
+                    )
+                    .await?;
+                }
+                None => register_platforms(api_key.as_deref(), &generation_args.namespace).await?,
+            }
+        }
+        Commands::Collateral(CollateralCommands::Verification(verification_args)) => {
+            fetch_collateral(verification_args.fmspc, verification_args.output_file).await?;
+        }
+        Commands::Node(NodeCommands::GetPlatforms(get_args)) => {
             if !get_args.platform_info_binary.exists() {
                 bail!(
                     "Platform info binary does not exist: {}",
@@ -824,57 +860,31 @@ async fn main() -> Result<()> {
             )
             .await?;
         }
-        Commands::GetCertificates(get_args) => {
+        Commands::Node(NodeCommands::GetCertificates(get_args)) => {
             let (id, cache_id) = resolve_id(get_args.id_file.as_deref(), get_args.id.as_deref())?;
             watch_certificates(&id, &cache_id, &get_args.output_dir, &get_args.namespace).await?;
         }
-        Commands::Register(reg_args) => {
-            let api_key = reg_args.api_key.or_else(|| {
-                std::env::var("INTEL_PCS_API_KEY")
-                    .ok()
-                    .filter(|s| !s.is_empty())
-            });
-
-            // clap requires --input-file and --output-file together
-            match reg_args.input_file.zip(reg_args.output_file) {
-                Some((input_file, output_file)) => {
-                    register_from_file(
-                        api_key.as_deref(),
-                        &reg_args.namespace,
-                        &input_file,
-                        &output_file,
-                    )
-                    .await?;
-                }
-                None => register_platforms(api_key.as_deref(), &reg_args.namespace).await?,
+        Commands::Node(NodeCommands::Probe(ProbeCommands::CacheReady(args))) => {
+            let populated = fs::read_dir(&args.path)
+                .ok()
+                .and_then(|mut entries| entries.next())
+                .is_some();
+            if !populated {
+                eprintln!(
+                    "cache-ready: {} is empty or does not exist",
+                    args.path.display()
+                );
+                std::process::exit(1);
             }
         }
-        Commands::Probe(probe_args) => match probe_args.command {
-            ProbeCommands::CacheReady(args) => {
-                let populated = fs::read_dir(&args.path)
-                    .ok()
-                    .and_then(|mut entries| entries.next())
-                    .is_some();
-                if !populated {
-                    eprintln!(
-                        "cache-ready: {} is empty or does not exist",
-                        args.path.display()
-                    );
-                    std::process::exit(1);
-                }
+        Commands::Node(NodeCommands::Probe(ProbeCommands::CheckSocket(args))) => {
+            if let Err(e) = std::os::unix::net::UnixStream::connect(&args.path) {
+                eprintln!(
+                    "check-socket: cannot connect to {}: {e}",
+                    args.path.display()
+                );
+                std::process::exit(1);
             }
-            ProbeCommands::CheckSocket(args) => {
-                if let Err(e) = std::os::unix::net::UnixStream::connect(&args.path) {
-                    eprintln!(
-                        "check-socket: cannot connect to {}: {e}",
-                        args.path.display()
-                    );
-                    std::process::exit(1);
-                }
-            }
-        },
-        Commands::Fetch(fetch_args) => {
-            fetch_collateral(fetch_args.fmspc, fetch_args.output_file).await?;
         }
     }
 
@@ -888,48 +898,43 @@ mod tests {
     /// A well-formed, 32-hex-character sample ID for tests.
     const SAMPLE_ID: &str = "a1b2c3d4e5f6a1b2c3d4e5f6a1b2c3d4";
 
-    #[test]
-    fn register_cli_supports_watcher_and_file_modes() {
-        let watcher = Args::try_parse_from(["pck-cert-tool", "register", "--namespace", "qgs"])
-            .expect("watcher mode should parse");
-        let Commands::Register(watcher) = watcher.command else {
-            panic!("expected register command");
+    fn generation_args(args: &[&str]) -> clap::error::Result<GenerationArgs> {
+        let args = Args::try_parse_from(
+            ["pck-cert-tool", "collateral", "generation"]
+                .iter()
+                .chain(args),
+        )?;
+        let Commands::Collateral(CollateralCommands::Generation(args)) = args.command else {
+            panic!("expected collateral generation command");
         };
-        assert_eq!(watcher.namespace, "qgs");
-        assert!(watcher.input_file.is_none());
-        assert!(watcher.output_file.is_none());
+        Ok(args)
+    }
 
-        let file_mode = Args::try_parse_from([
-            "pck-cert-tool",
-            "register",
-            "--input-file",
-            "platforms.json",
-            "--output-file",
-            "pck-secrets.yaml",
-        ])
-        .expect("file mode should parse");
-        let Commands::Register(file_mode) = file_mode.command else {
-            panic!("expected register command");
-        };
+    #[test]
+    fn collateral_generation_requires_watch_or_files() {
+        let watcher = generation_args(&["--watch", "--namespace", "qgs"]).expect("watch mode");
+        assert!(watcher.watch);
+        assert_eq!(watcher.namespace, "qgs");
+
+        let file_mode = generation_args(&["-i", "platforms.yaml", "-o", "pck-secrets.yaml"])
+            .expect("file mode should parse");
         assert_eq!(
             file_mode.input_file.as_deref(),
-            Some(Path::new("platforms.json"))
+            Some(Path::new("platforms.yaml"))
         );
         assert_eq!(
             file_mode.output_file.as_deref(),
             Some(Path::new("pck-secrets.yaml"))
         );
 
-        assert!(
-            Args::try_parse_from([
-                "pck-cert-tool",
-                "register",
-                "--input-file",
-                "platforms.json"
-            ])
-            .is_err(),
-            "file mode must require --output-file"
-        );
+        for invalid in [
+            &[][..],
+            &["-i", "platforms.yaml"],
+            &["-o", "pck-secrets.yaml"],
+            &["--watch", "-i", "platforms.yaml", "-o", "pck-secrets.yaml"],
+        ] {
+            assert!(generation_args(invalid).is_err(), "{invalid:?} should fail");
+        }
     }
 
     /// Creates a fresh temp directory for a test case, tagged for easy identification.

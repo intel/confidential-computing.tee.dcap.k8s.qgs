@@ -1,10 +1,23 @@
 # PCK Certificate Tool
 
-A Rust utility for managing PCK certificates and platform data in Kubernetes.
+A Rust utility for fetching Intel PCS collateral and managing PCK certificates and platform data
+in Kubernetes.
 
 ## Commands
 
-### get-platforms
+The commands are grouped by where they run:
+
+- `collateral` fetches collateral from Intel PCS:
+  - `collateral generation` fetches the quote generation collateral (PCK certificates, TCB Info
+    and Platform Composition Manifest) for platform-data secrets. Fetching PCK certificates also
+    registers the platforms with Intel PCS.
+  - `collateral verification` fetches the quote verification collateral (TDX TCB Info, TDQE
+    identity and CRLs) for FMSPCs.
+- `node` holds the per-node helpers run by the QGS DaemonSet: `get-platforms`,
+  `get-certificates` and `probe`. They are hidden from `--help`, since they aren't meant to be
+  run by hand.
+
+### node get-platforms
 
 Get platform data and create Kubernetes secrets with platform manifest data.
 
@@ -16,20 +29,21 @@ Get platform data and create Kubernetes secrets with platform manifest data.
 - Creates or updates Kubernetes secrets with platform data
 - If the EFI variable is absent (e.g. hidden by the BIOS after registration), still updates the
   secret but without `platform_manifest`; server-side apply keeps the stored manifest, and the
-  update makes `register` re-request PCK certificates with the current CPU SVN and PCE ID
+  update makes the registrar re-request PCK certificates with the current CPU SVN and PCE ID
 - Labels secrets with `type=platform-data` for easy identification, and, when `--node-name` is
   given, with `trustedservices.intel.com/node=<node>` to record the node that wrote the secret
 - Optionally writes the ID (a QE ID) to a plain-text file (`--id-file`) on a volume shared with
   the `pck-certs-watcher` container, so that container doesn't need SGX enclave/device access
   itself (see [Sharing the ID with get-certificates](#sharing-the-id-with-get-certificates))
 
-### register
+### collateral generation
 
-Watch platform-data secrets and automatically register them with Intel PCS to obtain PCK certificates and TCB Info.
+Fetch PCK certificates and TCB Info for platform-data secrets from Intel PCS, which also registers
+the platforms. With `--watch`, it runs in the cluster as the registrar.
 
 #### Features
 
-- Watches all secrets labeled with `type=platform-data` in the specified namespace
+- With `--watch`, watches all secrets labeled with `type=platform-data` in the specified namespace
 - Automatically processes new or updated platform-data secrets
 - Validates platform-data secrets before use, since any node can write them: the secret name
   must be a 32-character hex QE ID, `cpu_svn` 32 and `pce_id` 4 hex characters, and
@@ -66,7 +80,7 @@ Watch platform-data secrets and automatically register them with Intel PCS to ob
 - Uses `update=early` query parameter for TCB Info requests
 - Can run once outside the cluster in file mode for air-gapped clusters, see [Offline flow](#offline-flow)
 
-### get-certificates
+### node get-certificates
 
 Get PCK certificates from a Kubernetes secret and write to a file, continuously watching for updates.
 
@@ -82,36 +96,61 @@ Get PCK certificates from a Kubernetes secret and write to a file, continuously 
 
 ## Installation
 
-Build the utility from the workspace root:
+Each release includes a static Linux x86_64 binary for running the `collateral` commands outside
+the cluster, e.g. on a system with Intel PCS access in the [offline flow](#offline-flow). Replace
+`<version>` with the release version (e.g. `0.28.0` for tag `v0.28.0`), then download, verify and
+extract it:
+
+```bash
+base=https://github.com/intel/confidential-computing.tee.dcap.k8s.qgs/releases/download/v<version>
+curl -fsSLO "${base}/pck-cert-tool-<version>-x86_64-linux.tar.gz"
+curl -fsSLO "${base}/SHA256SUMS"
+curl -fsSLO "${base}/SHA256SUMS.sigstore.json"
+
+# Verify the checksums file was signed by the release workflow (cosign v3 or newer),
+# then verify the tarball against it.
+cosign verify-blob \
+  --bundle SHA256SUMS.sigstore.json \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate-identity https://github.com/intel/confidential-computing.tee.dcap.k8s.qgs/.github/workflows/release.yaml@refs/tags/v<version> \
+  SHA256SUMS
+sha256sum -c SHA256SUMS
+
+tar xzf pck-cert-tool-<version>-x86_64-linux.tar.gz
+./pck-cert-tool-<version>-x86_64-linux/pck-cert-tool --help
+```
+
+To build the utility from the workspace root instead:
 
 ```bash
 cargo build --release -p pck-cert-tool
 ```
 
-The binary will be available at `target/release/pck-cert-tool`
+The binary will be available at `target/release/pck-cert-tool`. To build the release tarball,
+run `docker build --target release --output type=local,dest=dist -f build/pck-cert-tool/Dockerfile .`
 
 ## Usage
 
-### get-platforms command
+### node get-platforms
 
 Get platform data and create Kubernetes secrets. The secret name is automatically derived from the QE ID.
 
 Basic usage:
 
 ```bash
-sudo ./target/release/pck-cert-tool get-platforms --platform-info-binary /path/to/get-platform-info
+sudo ./target/release/pck-cert-tool node get-platforms --platform-info-binary /path/to/get-platform-info
 ```
 
 Specify a namespace:
 
 ```bash
-sudo ./target/release/pck-cert-tool get-platforms --platform-info-binary /path/to/get-platform-info --namespace my-namespace
+sudo ./target/release/pck-cert-tool node get-platforms --platform-info-binary /path/to/get-platform-info --namespace my-namespace
 ```
 
 Short options:
 
 ```bash
-sudo ./target/release/pck-cert-tool get-platforms -p /path/to/get-platform-info -n my-namespace
+sudo ./target/release/pck-cert-tool node get-platforms -p /path/to/get-platform-info -n my-namespace
 ```
 
 Read the EFI variables from another directory. Container runtimes mask `/sys/firmware` in
@@ -119,23 +158,25 @@ unprivileged containers, so mount the host's `/sys/firmware/efi/efivars` elsewhe
 `/run/efivars`:
 
 ```bash
-pck-cert-tool get-platforms -p /path/to/get-platform-info -e /run/efivars -n my-namespace
+pck-cert-tool node get-platforms -p /path/to/get-platform-info -e /run/efivars -n my-namespace
 ```
 
-### register command
+### collateral generation
 
-Register platforms with Intel PCS using either Kubernetes platform-data secrets or a file of exported platform-data secrets.
+Fetch the quote generation collateral for platform-data secrets, either by watching the cluster
+(`--watch`) or from a file of exported platform-data secrets (`--input-file` and `--output-file`).
 
 **Note:** Supply the Intel PCS API subscription key with `--api-key`/`-a` or the `INTEL_PCS_API_KEY` environment variable.
 
 #### Kubernetes watcher mode
 
-Without file arguments, `register` watches platform-data secrets and creates Kubernetes PCK certificate secrets:
+With `--watch`, `collateral generation` watches platform-data secrets and creates Kubernetes PCK certificate
+secrets. This is how the registrar runs in the cluster:
 
 Basic usage:
 
 ```bash
-./target/release/pck-cert-tool register --api-key "YOUR_API_KEY"
+./target/release/pck-cert-tool collateral generation --watch --api-key "YOUR_API_KEY"
 ```
 
 **Note:** Default namespace is `default`. Use `--namespace`/`-n` to specify a different namespace.
@@ -152,37 +193,37 @@ In watcher mode, the command will:
 
 #### File mode
 
-With both `--input-file`/`-i` and `--output-file`/`-o`, `register` runs once outside the cluster:
+With `--input-file`/`-i` and `--output-file`/`-o`, `collateral generation` runs once outside the cluster:
 it reads exported platform-data secrets, validates them like watcher mode does (skipping invalid
 ones), and writes the resulting `<qe-id>-pck` and `piid-index` Secrets to a YAML file to be applied
 with `kubectl`. See [Offline flow](#offline-flow) for the full steps.
 
-### get-certificates command
+### node get-certificates
 
 Get PCK certificates from a Kubernetes secret and write to a file, watching for updates.
 
 Basic usage:
 
 ```bash
-./target/release/pck-cert-tool get-certificates --id-file /path/to/id --output-dir /path/to/output
+./target/release/pck-cert-tool node get-certificates --id-file /path/to/id --output-dir /path/to/output
 ```
 
 Specify a namespace:
 
 ```bash
-./target/release/pck-cert-tool get-certificates --id-file /path/to/id --output-dir /path/to/output --namespace my-namespace
+./target/release/pck-cert-tool node get-certificates --id-file /path/to/id --output-dir /path/to/output --namespace my-namespace
 ```
 
 Short options:
 
 ```bash
-./target/release/pck-cert-tool get-certificates -i /path/to/id -o /path/to/output -n my-namespace
+./target/release/pck-cert-tool node get-certificates -i /path/to/id -o /path/to/output -n my-namespace
 ```
 
 Or, with a literal ID instead of a file (e.g. in External mode):
 
 ```bash
-./target/release/pck-cert-tool get-certificates --id "$NODE_NAME" -o /path/to/output -n my-namespace
+./target/release/pck-cert-tool node get-certificates --id "$NODE_NAME" -o /path/to/output -n my-namespace
 ```
 
 The command will:
@@ -196,30 +237,30 @@ The command will:
 5. Continue watching for updates to the secret
 6. Rewrite the file whenever the secret is updated with valid content
 
-### fetch command
+### collateral verification
 
-Fetch the public Intel PCS v4 collateral.
+Fetch the public Intel PCS v4 quote verification collateral.
 The command retrieves TDX TCB Info for each TDX-capable selected FMSPC, the TDQE identity,
 processor and platform PCK CRLs, the Intel SGX Root CA CRL, and all associated issuer chains.
 PCS signatures, certificate chains, and CRL signatures are verified before the output file is written.
 
 ```bash
 # Fetch collateral for all available FMSPCs and write to a JSON file.
-./target/release/pck-cert-tool fetch \
+./target/release/pck-cert-tool collateral verification \
   --output-file platform_collaterals.json
-  
+
 # Fetch collateral for two FMSPCs and write to a JSON file.
-./target/release/pck-cert-tool fetch \
+./target/release/pck-cert-tool collateral verification \
   --fmspc 00A06D080000 \
   --fmspc 70A06D070000 \
-  --output_file platform_collaterals.json
+  --output-file platform_collaterals.json
 ```
 
 `--fmspc` may be repeated or supplied as a comma-separated list.
-Values must be exactly 12 hexadecimal characters and are normalized to uppercase. 
+Values must be exactly 12 hexadecimal characters and are normalized to uppercase.
 If `--fmspc` is omitted, the command retrieves all available FMSPCs from PCS.
 
-#### Fetch for offline clusters
+#### Verification collateral for offline clusters
 
 1. Get the FMSPCs from the offline cluster:
     ```bash
@@ -234,9 +275,9 @@ If `--fmspc` is omitted, the command retrieves all available FMSPCs from PCS.
 
 2. Fetch the collateral on a node with Intel PCS access and write to a JSON file:
     ```bash
-    ./target/release/pck-cert-tool fetch \
+    ./target/release/pck-cert-tool collateral verification \
       --fmspc "$fmspcs" \
-      --output_file platform_collaterals.json
+      --output-file platform_collaterals.json
     ```
 
 ## Secret Data Format
@@ -271,7 +312,7 @@ the node that wrote it so an admission policy can keep each node to its own plat
 
 ## PCK Certificate Secret Format
 
-When the `register` command processes a platform-data secret, it creates a new secret with `-pck` suffix:
+When `collateral generation` processes a platform-data secret, it creates a new secret with `-pck` suffix:
 
 ```yaml
 metadata:
@@ -346,7 +387,7 @@ directly via `--id-file` or `--id` instead of calling the platform info binary.
 1. **Create platform data secret:**
 
 ```bash
-sudo ./target/release/pck-cert-tool get-platforms -p /usr/local/bin/get_platform_info -n default
+sudo ./target/release/pck-cert-tool node get-platforms -p /usr/local/bin/get_platform_info -n default
 ```
 
 This creates a secret with name matching the QE ID (e.g., `a1b2c3d4e5f6`) labeled with `type=platform-data`.
@@ -354,7 +395,7 @@ This creates a secret with name matching the QE ID (e.g., `a1b2c3d4e5f6`) labele
 2. **Register with Intel PCS (in a separate terminal or as a service):**
 
 ```bash
-./target/release/pck-cert-tool register -a YOUR_INTEL_API_KEY -n default
+./target/release/pck-cert-tool collateral generation --watch -a YOUR_INTEL_API_KEY -n default
 ```
 
 This watches for platform-data secrets and automatically:
@@ -369,30 +410,30 @@ This watches for platform-data secrets and automatically:
 3. **Write certificates to filesystem:**
 
 ```bash
-./target/release/pck-cert-tool get-certificates -i /run/dcap/platform/id -o /var/lib/certs -n default
+./target/release/pck-cert-tool node get-certificates -i /run/dcap/platform/id -o /var/lib/certs -n default
 ```
 
 This reads the `a1b2c3d4e5f6-pck` secret and writes `/var/lib/certs/a1b2c3d4e5f6_0000` (binary cache file compatible with SGX DCAP QPL).
 
-### get-platforms example
+### node get-platforms example
 
 Running:
 
 ```bash
-sudo ./target/release/pck-cert-tool get-platforms -p /usr/local/bin/get_platform_info -n default
+sudo ./target/release/pck-cert-tool node get-platforms -p /usr/local/bin/get_platform_info -n default
 ```
 
 If the platform info binary outputs a QE ID of `a1b2c3d4e5f6`, this will create/update a secret named `a1b2c3d4e5f6` with platform manifest data.
 
-### register example
+### collateral generation example
 
 Running:
 
 ```bash
-./target/release/pck-cert-tool register -a 1234567890abcdef -n default
+./target/release/pck-cert-tool collateral generation --watch -a 1234567890abcdef -n default
 ```
 
-The register service will:
+The registrar will:
 - Watch for any secret with label `type=platform-data`
 - When `a1b2c3d4e5f6` secret is created, automatically process it
 - Extract platform-specific CPU SVN from the secret
@@ -402,12 +443,12 @@ The register service will:
 - Create `a1b2c3d4e5f6-pck` secret with base64-encoded cache file
 - Continue watching for more platform-data secrets
 
-### get-certificates example
+### node get-certificates example
 
 Running:
 
 ```bash
-./target/release/pck-cert-tool get-certificates -i /run/dcap/platform/id -o /var/lib/certs -n default
+./target/release/pck-cert-tool node get-certificates -i /run/dcap/platform/id -o /var/lib/certs -n default
 ```
 
 If the ID (a QE ID) is `a1b2c3d4e5f6`:
@@ -440,18 +481,9 @@ kubectl get secret a1b2c3d4e5f6 -n default -o jsonpath='{.data.platform_manifest
 
 ### Prerequisites
 
-Available `pck-cert-tool` binary on a node with Intel PCS access, and a node without Intel PCS access (e.g., an offline cluster).
-
-Tool can be built:
-- [from source](#Installation)
-- or extracted from the container image:
-   ```bash
-   PCK_CERT_TOOL_IMAGE=docker.io/intel/intel-tdx-qgs:latest
-   cid=$(docker create $PCK_CERT_TOOL_IMAGE) && \
-     docker cp "$cid":/usr/local/bin/pck-cert-tool ./pck-cert-tool && \
-     docker rm "$cid" && \
-     chmod +x ./pck-cert-tool
-   ```
+A `pck-cert-tool` binary on a system with Intel PCS access, and a node without Intel PCS access
+(e.g., an offline cluster). Use the static binary [from a release](#installation), or
+[build it from source](#installation).
 
 ### Steps
 
@@ -461,10 +493,10 @@ Tool can be built:
     kubectl get secret -n intel-dcap-operator-system -l type=platform-data -o yaml > platform-data.yaml
     ```
 
-2. Copy `platform-data.yaml` to a system with Intel PCS access and run `register` in file mode to
-   generate the PCK certificate secrets YAML file (`pck-secrets.yaml`):
+2. Copy `platform-data.yaml` to a system with Intel PCS access and run `collateral generation` in file mode
+   to generate the PCK certificate secrets YAML file (`pck-secrets.yaml`):
     ```bash
-    ./pck-cert-tool register -i platform-data.yaml -o pck-secrets.yaml \
+    ./pck-cert-tool collateral generation -i platform-data.yaml -o pck-secrets.yaml \
     -n intel-dcap-operator-system -a <PCS_API_KEY>
     ```
 
