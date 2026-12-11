@@ -44,10 +44,6 @@ jobs:
           helm template test . > /dev/null
           helm template test . --set tdxQuoteGenerationService.mode=Online --set pcsApiKey.secretName=pcs-key > /dev/null
           helm template test . --set tdxQuoteGenerationService.mode=External > /dev/null
-          for f in ../helmfile-qgs-values/*.yaml; do
-            echo "==> ${f}"
-            helm template test . -f "${f}" > /dev/null
-          done
 
       - name: Package
         run: helm package . --destination /tmp/charts

@@ -93,7 +93,7 @@ Deploys QGS and PCK certificate provisioning directly, without the operator/CRD.
    kubectl get pods -n intel-dcap-operator-system -l 'app in (intel-tdx-qgs,intel-tdx-registrar)'
    ```
 
-See the [chart README](charts/intel-tdx-qgs/README.md) for Offline and External modes, values, and security guidance, and [STACK_DEPLOYMENT.md](charts/STACK_DEPLOYMENT.md) for a helmfile-based deployment including Node Feature Discovery and the SGX device plugin.
+See the [chart README](charts/intel-tdx-qgs/README.md) for Offline and External modes, values, and security guidance.
 
 ## Building images from source (developers)
 
