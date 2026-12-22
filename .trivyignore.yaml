@@ -1,7 +1,10 @@
 # Trivy misconfig ignore rules for bin/operator/templates/daemonset.yaml
 # Each entry documents the reason the finding is accepted or not applicable.
 
-vulnerabilities: []
+vulnerabilities:
+  - id: CVE-2026-146838
+    statement: "Debian classifies this glibc CP1255/CP1258 locale issue as minor/no-DSA; QGS does not use these encodings or locales"
+    expired_at: 2027-03-31
 
 misconfigurations:
   - id: KSV-0012
