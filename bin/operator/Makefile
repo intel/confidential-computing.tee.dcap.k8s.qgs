@@ -4,7 +4,7 @@
 PROJECT_NAME := intel-tdx-dcap-operator
 
 # Bundle settings
-VERSION ?= 0.27.0
+VERSION ?= 0.28.1
 CHANNELS ?= stable
 DEFAULT_CHANNEL ?= stable
 BUNDLE_METADATA_OPTS ?= --channels=$(CHANNELS) --default-channel=$(DEFAULT_CHANNEL)
