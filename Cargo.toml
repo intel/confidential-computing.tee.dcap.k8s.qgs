@@ -6,7 +6,7 @@ members = [
 ]
 
 [workspace.package]
-version = "0.28.0"
+version = "0.28.1"
 
 [workspace.dependencies]
 # Kubernetes crypto backend; keep this aligned with rustls and x509-parser.
