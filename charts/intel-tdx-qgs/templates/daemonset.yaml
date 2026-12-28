@@ -116,7 +116,10 @@ spec:
                 fieldRef:
                   fieldPath: spec.nodeName
           securityContext:
-            runAsNonRoot: true
+            # DCAP 1.28 only trusts cache directories owned by the QGS effective UID.
+            # The watcher creates the shared .dcap-qcnl directory consumed by root QGS.
+            runAsNonRoot: false
+            runAsUser: 0
             readOnlyRootFilesystem: true
             allowPrivilegeEscalation: false
             capabilities:
